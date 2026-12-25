@@ -207,6 +207,32 @@ export interface AbSampleSizeResult {
   sensitivity: MdeSensitivityRow[];
 }
 
+export interface SrmCheckResult {
+  expectedControlPct: number;
+  observedControlPct: number;
+  observedVariantPct: number;
+  chiSquare: number;
+  pValue: number;
+  detected: boolean;
+  severity: 'ok' | 'warning' | 'critical';
+  label: string;
+  message: string;
+}
+
+export interface PosteriorCurvePoint {
+  ratePct: number;
+  controlDensity: number;
+  variantDensity: number;
+}
+
+export interface PosteriorCurve {
+  minRatePct: number;
+  maxRatePct: number;
+  controlMeanPct: number;
+  variantMeanPct: number;
+  points: PosteriorCurvePoint[];
+}
+
 export interface AbSignificanceResult {
   controlRatePct: number;
   variantRatePct: number;
@@ -219,10 +245,79 @@ export interface AbSignificanceResult {
   ciLowPct: number;
   ciHighPct: number;
   bayesianProbBBeatsA: number; // 0..100
+  expectedLossVariantPct?: number; // perda esperada (p.p.) ao escolher Variante B
+  expectedLossControlPct?: number; // perda esperada (p.p.) ao manter Controle A
+  srm?: SrmCheckResult;
+  posteriorCurve?: PosteriorCurve;
   isSignificant: boolean;
   verdict: 'winner_variant' | 'winner_control' | 'inconclusive' | 'needs_data';
   verdictLabel: string;
   verdictSummary: string;
+}
+
+export interface GtmExportRequest {
+  projectName: string;
+  measurementId: string;
+  containerPublicId?: string;
+  events: TrackingEventProposal[];
+}
+
+export interface GtmExportSummary {
+  tagCount: number;
+  triggerCount: number;
+  variableCount: number;
+  eventCount: number;
+  measurementId: string;
+  containerPublicId: string;
+  eventsIncluded: string[];
+  variableNames: string[];
+  warnings: string[];
+}
+
+export interface GtmExportResponse {
+  filename: string;
+  summary: GtmExportSummary;
+  containerJson: Record<string, unknown>;
+}
+
+export type TaxonomyItemStatus =
+  | 'matched'
+  | 'missing_in_ga4'
+  | 'untracked_in_plan'
+  | 'standard_ga4';
+
+export interface TaxonomyEventItem {
+  eventName: string;
+  status: TaxonomyItemStatus;
+  funnelStage?: FunnelStage;
+  priority?: EventPriority;
+  ga4Count: number;
+  ga4Users: number;
+  isKeyEvent: boolean;
+  namingValid: boolean;
+  namingIssue?: string;
+}
+
+export interface TaxonomyStageBreakdown {
+  stage: FunnelStage;
+  label: string;
+  plannedCount: number;
+  activeCount: number;
+  coveragePct: number;
+}
+
+export interface TaxonomyAuditResult {
+  maturityScore: number;
+  maturityTier: 'Inicial' | 'Em Estruturação' | 'Avançado' | 'Orientado a Dados';
+  plannedTotal: number;
+  matchedCount: number;
+  missingInGa4Count: number;
+  undocumentedActiveCount: number;
+  namingHygienePct: number;
+  namingIssues: { eventName: string; reason: string }[];
+  stageBreakdown: TaxonomyStageBreakdown[];
+  items: TaxonomyEventItem[];
+  recommendations: string[];
 }
 
 export interface AiConfigSession {

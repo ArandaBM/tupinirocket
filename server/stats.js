@@ -1,6 +1,7 @@
 const BAYESIAN_SAMPLES = 4000;
 const BAYESIAN_FIXED_SEED = 0x54524b54; // "TRKT" — seed determinístico
 const SENSITIVITY_MDES = [5, 10, 15, 20, 30];
+const POSTERIOR_CURVE_POINTS = 48;
 
 class StatsValidationError extends Error {
   constructor(message) {
@@ -206,7 +207,7 @@ function sampleBeta(alpha, beta, rng, nextNormal) {
   return x / total;
 }
 
-function computeBayesianProbBBeatsA(
+function computeBayesianMetrics(
   controlConversions,
   controlVisitors,
   variantConversions,
@@ -222,15 +223,219 @@ function computeBayesianProbBBeatsA(
   const betaB = Math.max(0, variantVisitors - variantConversions) + 1;
 
   let bWins = 0;
+  let lossB = 0;
+  let lossA = 0;
   for (let i = 0; i < samples; i += 1) {
     const drawA = sampleBeta(alphaA, betaA, rng, nextNormal);
     const drawB = sampleBeta(alphaB, betaB, rng, nextNormal);
     if (drawB > drawA) {
       bWins += 1;
     }
+    lossB += Math.max(0, drawA - drawB);
+    lossA += Math.max(0, drawB - drawA);
   }
 
-  return round((bWins / samples) * 100, 2);
+  return {
+    bayesianProbBBeatsA: round((bWins / samples) * 100, 2),
+    expectedLossVariantPct: round((lossB / samples) * 100, 3),
+    expectedLossControlPct: round((lossA / samples) * 100, 3),
+  };
+}
+
+/**
+ * Aproximação de Lanczos (g = 7) para ln(Gamma(z)).
+ */
+function logGamma(z) {
+  const coeffs = [
+    0.99999999999980993,
+    676.5203681218851,
+    -1259.1392167224028,
+    771.32342877765313,
+    -176.61502916214059,
+    12.507343278686905,
+    -0.13857109526572012,
+    9.9843695780195716e-6,
+    1.5056327351493116e-7,
+  ];
+  if (z < 0.5) {
+    return Math.log(Math.PI / Math.sin(Math.PI * z)) - logGamma(1 - z);
+  }
+  const shifted = z - 1;
+  let x = coeffs[0];
+  for (let i = 1; i < coeffs.length; i += 1) {
+    x += coeffs[i] / (shifted + i);
+  }
+  const t = shifted + 7.5;
+  return 0.5 * Math.log(2 * Math.PI) + (shifted + 0.5) * Math.log(t) - t + Math.log(x);
+}
+
+function logBetaPdf(x, alpha, beta, logNorm) {
+  if (x <= 0) {
+    if (alpha > 1) return -Infinity;
+    return alpha === 1 ? -logNorm : Infinity;
+  }
+  if (x >= 1) {
+    if (beta > 1) return -Infinity;
+    return beta === 1 ? -logNorm : Infinity;
+  }
+  const termA = alpha === 1 ? 0 : (alpha - 1) * Math.log(x);
+  const termB = beta === 1 ? 0 : (beta - 1) * Math.log(1 - x);
+  return termA + termB - logNorm;
+}
+
+/**
+ * Calcula a curva de densidade posterior exata Beta(α, β) para A e B
+ * em 48 pontos, normalizada pelo pico global (0..1) em escala logarítmica.
+ */
+export function computePosteriorCurve(
+  controlConversions,
+  controlVisitors,
+  variantConversions,
+  variantVisitors,
+) {
+  const safeCtrlVis = Math.max(0, toNumber(controlVisitors, 0));
+  const safeCtrlConv = Math.min(safeCtrlVis, Math.max(0, toNumber(controlConversions, 0)));
+  const safeVarVis = Math.max(0, toNumber(variantVisitors, 0));
+  const safeVarConv = Math.min(safeVarVis, Math.max(0, toNumber(variantConversions, 0)));
+
+  const alphaA = safeCtrlConv + 1;
+  const betaA = safeCtrlVis - safeCtrlConv + 1;
+  const alphaB = safeVarConv + 1;
+  const betaB = safeVarVis - safeVarConv + 1;
+
+  const totalA = alphaA + betaA;
+  const totalB = alphaB + betaB;
+  const muA = alphaA / totalA;
+  const muB = alphaB / totalB;
+  const sigmaA = Math.sqrt((alphaA * betaA) / (totalA * totalA * (totalA + 1)));
+  const sigmaB = Math.sqrt((alphaB * betaB) / (totalB * totalB * (totalB + 1)));
+
+  let minP = Math.max(0, Math.min(muA - 3.8 * sigmaA, muB - 3.8 * sigmaB));
+  let maxP = Math.min(1, Math.max(muA + 3.8 * sigmaA, muB + 3.8 * sigmaB));
+
+  if (!Number.isFinite(minP) || !Number.isFinite(maxP) || maxP - minP < 1e-6) {
+    const center = Math.min(1, Math.max(0, (muA + muB) / 2));
+    minP = Math.max(0, center - 0.005);
+    maxP = Math.min(1, center + 0.005);
+  }
+
+  const logNormA = logGamma(alphaA) + logGamma(betaA) - logGamma(totalA);
+  const logNormB = logGamma(alphaB) + logGamma(betaB) - logGamma(totalB);
+
+  const step = (maxP - minP) / (POSTERIOR_CURVE_POINTS - 1);
+  const rawPoints = [];
+  let maxLogPdf = -Infinity;
+
+  for (let i = 0; i < POSTERIOR_CURVE_POINTS; i += 1) {
+    const x = i === POSTERIOR_CURVE_POINTS - 1 ? maxP : minP + step * i;
+    const logA = logBetaPdf(x, alphaA, betaA, logNormA);
+    const logB = logBetaPdf(x, alphaB, betaB, logNormB);
+    if (Number.isFinite(logA) && logA > maxLogPdf) maxLogPdf = logA;
+    if (Number.isFinite(logB) && logB > maxLogPdf) maxLogPdf = logB;
+    rawPoints.push({ x, logA, logB });
+  }
+
+  const points = rawPoints.map(({ x, logA, logB }) => ({
+    ratePct: round(x * 100, 3),
+    controlDensity: Number.isFinite(maxLogPdf) && Number.isFinite(logA)
+      ? round(Math.exp(logA - maxLogPdf), 4)
+      : 0,
+    variantDensity: Number.isFinite(maxLogPdf) && Number.isFinite(logB)
+      ? round(Math.exp(logB - maxLogPdf), 4)
+      : 0,
+  }));
+
+  return {
+    minRatePct: round(minP * 100, 3),
+    maxRatePct: round(maxP * 100, 3),
+    controlMeanPct: round(muA * 100, 2),
+    variantMeanPct: round(muB * 100, 2),
+    points,
+  };
+}
+
+/**
+ * Teste Qui-quadrado de aderência (df = 1) para detectar Sample Ratio Mismatch (SRM).
+ */
+export function computeSrmCheck(
+  controlVisitors,
+  variantVisitors,
+  expectedControlPct = 50,
+) {
+  const ctrl = toNumber(controlVisitors);
+  const vari = toNumber(variantVisitors);
+  const expected =
+    expectedControlPct === undefined || expectedControlPct === null || expectedControlPct === ''
+      ? 50
+      : toNumber(expectedControlPct);
+
+  if (!Number.isFinite(ctrl) || !Number.isFinite(vari) || ctrl < 0 || vari < 0) {
+    throw new StatsValidationError('Visitantes de A e B devem ser números maiores ou iguais a zero.');
+  }
+  if (!Number.isFinite(expected) || expected < 10 || expected > 90) {
+    throw new StatsValidationError('O percentual esperado de tráfego do Controle (A) deve estar entre 10% e 90%.');
+  }
+
+  const total = ctrl + vari;
+  const expectedRounded = round(expected, 1);
+
+  if (total <= 0) {
+    return {
+      expectedControlPct: expectedRounded,
+      observedControlPct: 0,
+      observedVariantPct: 0,
+      chiSquare: 0,
+      pValue: 1,
+      detected: false,
+      severity: 'ok',
+      label: 'Aguardando tráfego',
+      message: 'Ainda não há visitantes suficientes para validar a divisão de tráfego (SRM).',
+    };
+  }
+
+  const expectedA = total * (expected / 100);
+  const expectedB = total * ((100 - expected) / 100);
+  const chiSquare =
+    ((ctrl - expectedA) ** 2) / expectedA +
+    ((vari - expectedB) ** 2) / expectedB;
+  const pValue = Math.min(1, Math.max(0, erfc(Math.sqrt(Math.max(0, chiSquare) / 2))));
+
+  const observedControlPct = round((ctrl / total) * 100, 2);
+  const observedVariantPct = round((vari / total) * 100, 2);
+  const expectedVariantPct = round(100 - expected, 1);
+  const fmtPct = (v) => v.toFixed(1).replace('.', ',');
+
+  let severity = 'ok';
+  let detected = false;
+  let label = 'Divisão equilibrada';
+  let message = `A divisão observada (${fmtPct(observedControlPct)}% / ${fmtPct(observedVariantPct)}%) está alinhada ao esperado (${fmtPct(expectedRounded)}% / ${fmtPct(expectedVariantPct)}%, p = ${pValue.toFixed(4)}).`;
+
+  if (total < 100) {
+    label = 'Volume baixo para SRM';
+    message = `Ainda há menos de 100 visitantes no total (${Math.round(total)}). Continue coletando tráfego para uma checagem confiável de SRM.`;
+  } else if (pValue < 0.001) {
+    severity = 'critical';
+    detected = true;
+    label = 'SRM crítico detectado';
+    message = `A divisão observada (${fmtPct(observedControlPct)}% / ${fmtPct(observedVariantPct)}%) diverge fortemente do esperado (${fmtPct(expectedRounded)}% / ${fmtPct(expectedVariantPct)}%, p = ${pValue.toFixed(5)}). Há indício de Sample Ratio Mismatch: audite redirecionamento, cookies e disparo de eventos antes de confiar no resultado.`;
+  } else if (pValue < 0.01) {
+    severity = 'warning';
+    detected = false;
+    label = 'Atenção à divisão de tráfego';
+    message = `A divisão observada (${fmtPct(observedControlPct)}% / ${fmtPct(observedVariantPct)}%) apresentou leve desvio em relação ao esperado (${fmtPct(expectedRounded)}% / ${fmtPct(expectedVariantPct)}%, p = ${pValue.toFixed(4)}). Monitore a estabilidade da coleta nas próximas horas.`;
+  }
+
+  return {
+    expectedControlPct: expectedRounded,
+    observedControlPct,
+    observedVariantPct,
+    chiSquare: round(chiSquare, 3),
+    pValue: round(pValue, 5),
+    detected,
+    severity,
+    label,
+    message,
+  };
 }
 
 function toNumber(value, fallback = NaN) {
@@ -407,6 +612,12 @@ export function evaluateAbResults(input = {}) {
     throw new StatsValidationError('O nível de confiança deve estar entre 50% e 99,9%.');
   }
 
+  const srm = computeSrmCheck(
+    controlVisitors,
+    variantVisitors,
+    input.expectedSplitControlPct,
+  );
+
   if (
     controlVisitors <= 0 ||
     variantVisitors <= 0 ||
@@ -424,6 +635,16 @@ export function evaluateAbResults(input = {}) {
       ciLowPct: 0,
       ciHighPct: 0,
       bayesianProbBBeatsA: 50,
+      expectedLossVariantPct: 0,
+      expectedLossControlPct: 0,
+      srm,
+      posteriorCurve: {
+        minRatePct: 0,
+        maxRatePct: 0,
+        controlMeanPct: 0,
+        variantMeanPct: 0,
+        points: [],
+      },
       isSignificant: false,
       verdict: 'needs_data',
       verdictLabel: 'Dados insuficientes',
@@ -458,7 +679,11 @@ export function evaluateAbResults(input = {}) {
   const relativeLiftPct =
     pA > 0 ? round(((pB - pA) / pA) * 100, 2) : pB > 0 ? 100 : 0;
 
-  const bayesianProbBBeatsA = computeBayesianProbBBeatsA(
+  const {
+    bayesianProbBBeatsA,
+    expectedLossVariantPct,
+    expectedLossControlPct,
+  } = computeBayesianMetrics(
     controlConversions,
     controlVisitors,
     variantConversions,
@@ -466,11 +691,21 @@ export function evaluateAbResults(input = {}) {
     BAYESIAN_SAMPLES,
   );
 
+  const posteriorCurve = computePosteriorCurve(
+    controlConversions,
+    controlVisitors,
+    variantConversions,
+    variantVisitors,
+  );
+
   const isSignificant = sePooled > 0 && pValue < alpha;
   const smallSampleWarning =
     controlVisitors < 100 || variantVisitors < 100
       ? ' Atenção: o volume por variante ainda está abaixo de 100 visitantes; confirme estabilidade antes de encerrar definitivamente.'
       : '';
+  const srmWarning = srm.detected
+    ? ' Alerta crítico de SRM: a divisão de tráfego divergiu do esperado; valide o sorteio e o disparo de eventos antes de decidir.'
+    : '';
 
   let verdict;
   let verdictLabel;
@@ -482,15 +717,15 @@ export function evaluateAbResults(input = {}) {
   if (isSignificant && pB > pA) {
     verdict = 'winner_variant';
     verdictLabel = 'Variante B vencedora';
-    verdictSummary = `Com ${round(confidenceLevelPct, 1)}% de confiança (p = ${pValue.toFixed(4)}), a Variante B superou o Controle A em ${fmtSigned(relativeLiftPct)}% (${fmtSigned(absoluteLiftPct)} p.p.). Probabilidade Bayesiana P(B > A): ${fmtPct(bayesianProbBBeatsA)}%. Recomendação: priorizar a publicação da Variante B e monitorar métricas de proteção.${smallSampleWarning}`;
+    verdictSummary = `Com ${round(confidenceLevelPct, 1)}% de confiança (p = ${pValue.toFixed(4)}), a Variante B superou o Controle A em ${fmtSigned(relativeLiftPct)}% (${fmtSigned(absoluteLiftPct)} p.p.). Probabilidade Bayesiana P(B > A): ${fmtPct(bayesianProbBBeatsA)}%. Recomendação: priorizar a publicação da Variante B e monitorar métricas de proteção.${smallSampleWarning}${srmWarning}`;
   } else if (isSignificant && pA > pB) {
     verdict = 'winner_control';
     verdictLabel = 'Controle A vencedor';
-    verdictSummary = `Com ${round(confidenceLevelPct, 1)}% de confiança (p = ${pValue.toFixed(4)}), o Controle A superou a Variante B (variação de ${fmtSigned(relativeLiftPct)}% / ${fmtSigned(absoluteLiftPct)} p.p.). Probabilidade Bayesiana P(B > A): ${fmtPct(bayesianProbBBeatsA)}%. Recomendação: manter a versão atual e revisar a hipótese antes de iterar.${smallSampleWarning}`;
+    verdictSummary = `Com ${round(confidenceLevelPct, 1)}% de confiança (p = ${pValue.toFixed(4)}), o Controle A superou a Variante B (variação de ${fmtSigned(relativeLiftPct)}% / ${fmtSigned(absoluteLiftPct)} p.p.). Probabilidade Bayesiana P(B > A): ${fmtPct(bayesianProbBBeatsA)}%. Recomendação: manter a versão atual e revisar a hipótese antes de iterar.${smallSampleWarning}${srmWarning}`;
   } else {
     verdict = 'inconclusive';
     verdictLabel = 'Resultado inconclusivo';
-    verdictSummary = `A diferença observada (${fmtSigned(relativeLiftPct)}% / ${fmtSigned(absoluteLiftPct)} p.p.) ainda não atingiu significância estatística de ${round(confidenceLevelPct, 1)}% (p = ${pValue.toFixed(4)}). Probabilidade Bayesiana P(B > A): ${fmtPct(bayesianProbBBeatsA)}%. Recomendação: continue coletando tráfego até completar a amostra planejada ou teste uma variação com maior impacto.${smallSampleWarning}`;
+    verdictSummary = `A diferença observada (${fmtSigned(relativeLiftPct)}% / ${fmtSigned(absoluteLiftPct)} p.p.) ainda não atingiu significância estatística de ${round(confidenceLevelPct, 1)}% (p = ${pValue.toFixed(4)}). Probabilidade Bayesiana P(B > A): ${fmtPct(bayesianProbBBeatsA)}%. Recomendação: continue coletando tráfego até completar a amostra planejada ou teste uma variação com maior impacto.${smallSampleWarning}${srmWarning}`;
   }
 
   return {
@@ -505,6 +740,10 @@ export function evaluateAbResults(input = {}) {
     ciLowPct: round(ciLowPct, 2),
     ciHighPct: round(ciHighPct, 2),
     bayesianProbBBeatsA,
+    expectedLossVariantPct,
+    expectedLossControlPct,
+    srm,
+    posteriorCurve,
     isSignificant,
     verdict,
     verdictLabel,

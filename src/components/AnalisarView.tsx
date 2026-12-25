@@ -5,6 +5,7 @@ import {
   type Ga4ReportResult,
   type PageAuditResult,
   type ProjectRecord,
+  type TaxonomyAuditResult,
 } from '../types/growth';
 import {
   IconAlert,
@@ -16,6 +17,7 @@ import {
   IconSave,
   IconTrash,
 } from './BrandIcons';
+import { TaxonomyAuditCard } from './TaxonomyAuditCard';
 
 export interface AuditFormValues {
   name: string;
@@ -39,6 +41,7 @@ export interface AnalisarViewProps {
   isRefreshingGa4: boolean;
   isSavingProject: boolean;
   hasLiveGa4: boolean;
+  taxonomy?: TaxonomyAuditResult;
   onSelectProject: (projectId: string, isDemo: boolean) => void;
   onRunAudit: (values: AuditFormValues) => Promise<void>;
   onSaveProject: (values?: Partial<AuditFormValues>) => Promise<void>;
@@ -46,6 +49,8 @@ export interface AnalisarViewProps {
   onRefreshGa4: () => Promise<void>;
   onGoToHipotetizar: () => void;
   onOpenIntegrations: () => void;
+  onOpenGtmExport?: () => void;
+  onImportUndocumentedEvent?: (eventName: string) => void;
 }
 
 function getScoreMeta(score: number): { label: string; className: string; color: string } {
@@ -94,6 +99,7 @@ export function AnalisarView({
   isRefreshingGa4,
   isSavingProject,
   hasLiveGa4,
+  taxonomy,
   onSelectProject,
   onRunAudit,
   onSaveProject,
@@ -101,6 +107,8 @@ export function AnalisarView({
   onRefreshGa4,
   onGoToHipotetizar,
   onOpenIntegrations,
+  onOpenGtmExport,
+  onImportUndocumentedEvent,
 }: AnalisarViewProps) {
   const [showAuditForm, setShowAuditForm] = useState(false);
   const [mode, setMode] = useState<'url' | 'html'>('url');
@@ -916,6 +924,15 @@ export function AnalisarView({
           </div>
         </article>
       </div>
+
+      {taxonomy ? (
+        <TaxonomyAuditCard
+          taxonomy={taxonomy}
+          onImportEvent={onImportUndocumentedEvent}
+          onOpenGtmExport={onOpenGtmExport}
+          onGoToHipotetizar={onGoToHipotetizar}
+        />
+      ) : null}
     </section>
   );
 }

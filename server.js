@@ -7,6 +7,8 @@ import { auditPage } from './server/crawler.js';
 import { buildSandboxGa4Report, fetchGa4Report } from './server/ga4.js';
 import { generateGrowthRecommendations } from './server/ai.js';
 import { calculateSampleSize, evaluateAbResults } from './server/stats.js';
+import { buildGtmContainer } from './server/gtm.js';
+import { auditGa4Taxonomy } from './server/taxonomy.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -195,6 +197,46 @@ app.post('/api/stats/ab', (req, res) => {
       res,
       err,
       'Não foi possível calcular as estatísticas do experimento A/B.',
+    );
+  }
+});
+
+app.post('/api/gtm/export', optionalAuth, (req, res) => {
+  try {
+    const { projectName, measurementId, containerPublicId, events } =
+      req.body || {};
+    const result = buildGtmContainer({
+      projectName,
+      measurementId,
+      containerPublicId,
+      events,
+    });
+    return res.json(result);
+  } catch (err) {
+    return handleApiError(
+      res,
+      err,
+      'Não foi possível gerar o contêiner JSON do Google Tag Manager.',
+    );
+  }
+});
+
+app.post('/api/ga4/taxonomy', optionalAuth, (req, res) => {
+  try {
+    const { existingEvents, plannedEvents, missingKeyGaps, goal } =
+      req.body || {};
+    const result = auditGa4Taxonomy({
+      existingEvents,
+      plannedEvents,
+      missingKeyGaps,
+      goal,
+    });
+    return res.json(result);
+  } catch (err) {
+    return handleApiError(
+      res,
+      err,
+      'Não foi possível auditar a taxonomia de eventos do GA4.',
     );
   }
 });

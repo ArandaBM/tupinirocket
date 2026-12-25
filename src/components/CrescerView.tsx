@@ -12,6 +12,7 @@ import {
 } from '../types/growth';
 import {
   IconArrowRight,
+  IconCode,
   IconCrescer,
   IconDownload,
 } from './BrandIcons';
@@ -23,6 +24,7 @@ export interface CrescerViewProps {
   events: TrackingEventProposal[];
   experiments: ExperimentProposal[];
   onOpenExperiment: (experimentId: string) => void;
+  onOpenGtmExport?: () => void;
   onNotify: (message: string, tone?: 'success' | 'info' | 'error') => void;
 }
 
@@ -68,6 +70,7 @@ export function CrescerView({
   events,
   experiments,
   onOpenExperiment,
+  onOpenGtmExport,
   onNotify,
 }: CrescerViewProps) {
   const [simVisitors, setSimVisitors] = useState(Math.max(1000, project.monthlyVisitors));
@@ -481,6 +484,16 @@ export function CrescerView({
             <strong>Exportar Relatório Executivo (Markdown)</strong>
             <span>Diagnóstico, projeção financeira, ranking ICE e aprendizados consolidados.</span>
           </button>
+
+          {onOpenGtmExport ? (
+            <button type="button" className="tr-export-tile is-gtm" onClick={onOpenGtmExport}>
+              <span className="tr-export-icon">
+                <IconCode size={20} />
+              </span>
+              <strong>Exportar Container GTM (.json)</strong>
+              <span>Tags GA4, Triggers e Data Layer Variables prontos para importar no Google Tag Manager.</span>
+            </button>
+          ) : null}
         </div>
       </article>
 
