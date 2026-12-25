@@ -1,0 +1,26 @@
+{
+  "brand": {
+    "navy": "#082137",
+    "blue": "#1565AA",
+    "gold": "#FFB511",
+    "green": "#2D6237",
+    "cream": "#FBF2E6",
+    "white": "#FFFFFF",
+    "muted": "#516273",
+    "border": "#D7DEE3"
+  },
+  "semantic": {
+    "background": "#FBF2E6",
+    "surface": "#FFFFFF",
+    "text": "#082137",
+    "textMuted": "#516273",
+    "primary": "#1565AA",
+    "onPrimary": "#FFFFFF",
+    "accent": "#FFB511",
+    "onAccent": "#082137",
+    "success": "#2D6237",
+    "onSuccess": "#FFFFFF",
+    "border": "#D7DEE3"
+  },
+  "fontFamily": "Inter, system-ui, sans-serif"
+}

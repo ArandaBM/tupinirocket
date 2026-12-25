@@ -1,0 +1,26 @@
+@font-face {
+  font-family: Inter;
+  src: url('../fonts/InterVariable.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  --tr-navy: #082137;
+  --tr-blue: #1565AA;
+  --tr-gold: #FFB511;
+  --tr-green: #2D6237;
+  --tr-cream: #FBF2E6;
+  --tr-white: #FFFFFF;
+  --tr-muted: #516273;
+  --tr-border: #D7DEE3;
+  --tr-font: Inter, system-ui, sans-serif;
+  --tr-background: var(--tr-cream);
+  --tr-surface: var(--tr-white);
+  --tr-text: var(--tr-navy);
+  --tr-primary: var(--tr-blue);
+  --tr-on-primary: var(--tr-white);
+  --tr-accent: var(--tr-gold);
+  --tr-on-accent: var(--tr-navy);
+  --tr-radius: 12px;
+}

@@ -1,0 +1,368 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// Collection projects (ID: ^[a-zA-Z0-9_-]{1,120}$) ->
+//   ownerId: string (required, immutable, == request.auth.uid, size 1..128)
+//   name: string (required, size 1..120)
+//   url: string (required, lowercase http/https URL with non-empty host, size 8..2048)
+//   goal: string (required, enum: leads | checkout | saas_trial | demo_booking | engagement)
+//   industry: string (required, size 1..80)
+//   ga4PropertyId: string (optional, digits only ^[0-9]{0,40}$)
+//   monthlyVisitors: int (required, 0..100000000)
+//   baselineConversionRate: number (required, 0..100)
+//   avgOrderValue: number (required, 0..10000000)
+//   auditScore: int (required, 0..100)
+//   auditSummary: string (required, size 0..2000)
+//   createdAt: timestamp (required, immutable, == request.time on create)
+//   updatedAt: timestamp (required, == request.time on create/update)
+//
+// Collection trackingEvents (ID: auto-generated) ->
+//   ownerId: string (required, immutable, == request.auth.uid, size 1..128)
+//   projectId: string (required, immutable, existing /projects/{projectId} owned by caller, size 1..120)
+//   eventName: string (required, snake_case ^[a-z][a-z0-9_]{1,39}$)
+//   funnelStage: string (required, enum: awareness | consideration | conversion | friction)
+//   priority: string (required, enum: alta | media | baixa)
+//   trigger: string (required, size 0..240)
+//   rationale: string (required, size 0..600)
+//   parametersJson: string (required, size 0..2000)
+//   status: string (required, enum: proposed | approved | implemented)
+//   createdAt: timestamp (required, immutable, == request.time on create)
+//   updatedAt: timestamp (required, == request.time on create/update)
+//
+// Collection experiments (ID: auto-generated) ->
+//   ownerId: string (required, immutable, == request.auth.uid, size 1..128)
+//   projectId: string (required, immutable, existing /projects/{projectId} owned by caller, size 1..120)
+//   title: string (required, size 1..160)
+//   hypothesis: string (required, size 0..800)
+//   elementTarget: string (required, size 0..120)
+//   controlCopy: string (required, size 0..400)
+//   variantCopy: string (required, size 0..400)
+//   primaryMetric: string (required, size 0..100)
+//   guardrailMetric: string (required, size 0..100)
+//   impact: int (required, 1..10)
+//   confidence: int (required, 1..10)
+//   ease: int (required, 1..10)
+//   iceScore: int (required, 1..1000, == impact * confidence * ease)
+//   expectedLiftPct: number (required, 0..200)
+//   status: string (required, enum: backlog | ready | running | won | inconclusive | archived)
+//   controlVisitors: int (required, 0..1000000000)
+//   controlConversions: int (required, 0..1000000000, <= controlVisitors)
+//   variantVisitors: int (required, 0..1000000000)
+//   variantConversions: int (required, 0..1000000000, <= variantVisitors)
+//   learningNote: string (required, size 0..1000)
+//   createdAt: timestamp (required, immutable, == request.time on create)
+//   updatedAt: timestamp (required, == request.time on create/update)
+//
+// Access Matrix:
+// Collection projects ->
+//   get/delete: owner only (resource != null && resource.data.get('ownerId', '') == request.auth.uid)
+//   list: owner only (resource.data.ownerId == request.auth.uid, aligned with where('ownerId', '==', uid))
+//   create: authenticated owner with valid projectId pattern (request.resource.data.ownerId == request.auth.uid)
+//   update: owner only; mutable: name, url, goal, industry, ga4PropertyId, monthlyVisitors,
+//           baselineConversionRate, avgOrderValue, auditScore, auditSummary, updatedAt
+//           (immutable: ownerId, createdAt)
+//
+// Collection trackingEvents ->
+//   get/delete: owner only (resource != null && resource.data.get('ownerId', '') == request.auth.uid)
+//   list: owner only (resource.data.ownerId == request.auth.uid, aligned with where('ownerId', '==', uid))
+//   create: authenticated owner; schema checked before exists()+get() verifying parent project ownership
+//   update: owner only; mutable: eventName, funnelStage, priority, trigger, rationale,
+//           parametersJson, status, updatedAt (immutable: ownerId, projectId, createdAt)
+//
+// Collection experiments ->
+//   get/delete: owner only (resource != null && resource.data.get('ownerId', '') == request.auth.uid)
+//   list: owner only (resource.data.ownerId == request.auth.uid, aligned with where('ownerId', '==', uid))
+//   create: authenticated owner; schema checked before exists()+get() verifying parent project ownership
+//   update: owner only; mutable: title, hypothesis, elementTarget, controlCopy, variantCopy,
+//           primaryMetric, guardrailMetric, impact, confidence, ease, iceScore, expectedLiftPct,
+//           status, controlVisitors, controlConversions, variantVisitors, variantConversions,
+//           learningNote, updatedAt (immutable: ownerId, projectId, createdAt)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwnerResource() {
+      return isAuthenticated()
+        && resource != null
+        && resource.data.get('ownerId', '') == request.auth.uid;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedNumber(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    function isBoundedInt(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    function isValidProjectId(id) {
+      return isBoundedString(id, 1, 120) && id.matches("^[a-zA-Z0-9_-]+$");
+    }
+
+    function isValidUrl(url) {
+      return isBoundedString(url, 8, 2048)
+        && url.matches("^https?://[^ \\t\\r\\n/?#@\\\\]+([/?#].*)?$");
+    }
+
+    function isValidParentProjectOwnedByCaller(projectId) {
+      return isValidProjectId(projectId)
+        && exists(/databases/$(database)/documents/projects/$(projectId))
+        && get(/databases/$(database)/documents/projects/$(projectId)).data.get('ownerId', '') == request.auth.uid;
+    }
+
+    function isValidGoal(goal) {
+      return goal is string
+        && goal in ['leads', 'checkout', 'saas_trial', 'demo_booking', 'engagement'];
+    }
+
+    function isValidFunnelStage(stage) {
+      return stage is string
+        && stage in ['awareness', 'consideration', 'conversion', 'friction'];
+    }
+
+    function isValidPriority(priority) {
+      return priority is string
+        && priority in ['alta', 'media', 'baixa'];
+    }
+
+    function isValidEventStatus(status) {
+      return status is string
+        && status in ['proposed', 'approved', 'implemented'];
+    }
+
+    function isValidExperimentStatus(status) {
+      return status is string
+        && status in ['backlog', 'ready', 'running', 'won', 'inconclusive', 'archived'];
+    }
+
+    function isValidProject(data) {
+      return hasRequiredFields(data, [
+          'ownerId',
+          'name',
+          'url',
+          'goal',
+          'industry',
+          'monthlyVisitors',
+          'baselineConversionRate',
+          'avgOrderValue',
+          'auditScore',
+          'auditSummary',
+          'createdAt',
+          'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'ownerId',
+          'name',
+          'url',
+          'goal',
+          'industry',
+          'ga4PropertyId',
+          'monthlyVisitors',
+          'baselineConversionRate',
+          'avgOrderValue',
+          'auditScore',
+          'auditSummary',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isBoundedString(data.ownerId, 1, 128)
+        && isBoundedString(data.name, 1, 120)
+        && isValidUrl(data.url)
+        && isValidGoal(data.goal)
+        && isBoundedString(data.industry, 1, 80)
+        && (!('ga4PropertyId' in data) || (data.ga4PropertyId is string && data.ga4PropertyId.matches("^[0-9]{0,40}$")))
+        && isBoundedInt(data.monthlyVisitors, 0, 100000000)
+        && isBoundedNumber(data.baselineConversionRate, 0, 100)
+        && isBoundedNumber(data.avgOrderValue, 0, 10000000)
+        && isBoundedInt(data.auditScore, 0, 100)
+        && isBoundedString(data.auditSummary, 0, 2000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTrackingEvent(data) {
+      return hasRequiredFields(data, [
+          'ownerId',
+          'projectId',
+          'eventName',
+          'funnelStage',
+          'priority',
+          'trigger',
+          'rationale',
+          'parametersJson',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'ownerId',
+          'projectId',
+          'eventName',
+          'funnelStage',
+          'priority',
+          'trigger',
+          'rationale',
+          'parametersJson',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isBoundedString(data.ownerId, 1, 128)
+        && isValidProjectId(data.projectId)
+        && data.eventName is string
+        && data.eventName.matches("^[a-z][a-z0-9_]{1,39}$")
+        && isValidFunnelStage(data.funnelStage)
+        && isValidPriority(data.priority)
+        && isBoundedString(data.trigger, 0, 240)
+        && isBoundedString(data.rationale, 0, 600)
+        && isBoundedString(data.parametersJson, 0, 2000)
+        && isValidEventStatus(data.status)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExperiment(data) {
+      return hasRequiredFields(data, [
+          'ownerId',
+          'projectId',
+          'title',
+          'hypothesis',
+          'elementTarget',
+          'controlCopy',
+          'variantCopy',
+          'primaryMetric',
+          'guardrailMetric',
+          'impact',
+          'confidence',
+          'ease',
+          'iceScore',
+          'expectedLiftPct',
+          'status',
+          'controlVisitors',
+          'controlConversions',
+          'variantVisitors',
+          'variantConversions',
+          'learningNote',
+          'createdAt',
+          'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'ownerId',
+          'projectId',
+          'title',
+          'hypothesis',
+          'elementTarget',
+          'controlCopy',
+          'variantCopy',
+          'primaryMetric',
+          'guardrailMetric',
+          'impact',
+          'confidence',
+          'ease',
+          'iceScore',
+          'expectedLiftPct',
+          'status',
+          'controlVisitors',
+          'controlConversions',
+          'variantVisitors',
+          'variantConversions',
+          'learningNote',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isBoundedString(data.ownerId, 1, 128)
+        && isValidProjectId(data.projectId)
+        && isBoundedString(data.title, 1, 160)
+        && isBoundedString(data.hypothesis, 0, 800)
+        && isBoundedString(data.elementTarget, 0, 120)
+        && isBoundedString(data.controlCopy, 0, 400)
+        && isBoundedString(data.variantCopy, 0, 400)
+        && isBoundedString(data.primaryMetric, 0, 100)
+        && isBoundedString(data.guardrailMetric, 0, 100)
+        && isBoundedInt(data.impact, 1, 10)
+        && isBoundedInt(data.confidence, 1, 10)
+        && isBoundedInt(data.ease, 1, 10)
+        && isBoundedInt(data.iceScore, 1, 1000)
+        && data.iceScore == data.impact * data.confidence * data.ease
+        && isBoundedNumber(data.expectedLiftPct, 0, 200)
+        && isValidExperimentStatus(data.status)
+        && isBoundedInt(data.controlVisitors, 0, 1000000000)
+        && isBoundedInt(data.controlConversions, 0, 1000000000)
+        && data.controlConversions <= data.controlVisitors
+        && isBoundedInt(data.variantVisitors, 0, 1000000000)
+        && isBoundedInt(data.variantConversions, 0, 1000000000)
+        && data.variantConversions <= data.variantVisitors
+        && isBoundedString(data.learningNote, 0, 1000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /projects/{projectId} {
+      allow get, delete: if isOwnerResource();
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && isValidProjectId(projectId)
+        && request.resource.data.get('ownerId', '') == request.auth.uid
+        && request.resource.data.get('createdAt', null) == request.time
+        && request.resource.data.get('updatedAt', null) == request.time
+        && isValidProject(request.resource.data);
+      allow update: if isOwnerResource()
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && request.resource.data.get('updatedAt', null) == request.time
+        && isValidProject(request.resource.data);
+    }
+
+    match /trackingEvents/{eventId} {
+      allow get, delete: if isOwnerResource();
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.get('ownerId', '') == request.auth.uid
+        && request.resource.data.get('createdAt', null) == request.time
+        && request.resource.data.get('updatedAt', null) == request.time
+        && isValidTrackingEvent(request.resource.data)
+        && isValidParentProjectOwnedByCaller(request.resource.data.projectId);
+      allow update: if isOwnerResource()
+        && areImmutableFieldsUnchanged(['ownerId', 'projectId', 'createdAt'])
+        && request.resource.data.get('updatedAt', null) == request.time
+        && isValidTrackingEvent(request.resource.data);
+    }
+
+    match /experiments/{experimentId} {
+      allow get, delete: if isOwnerResource();
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.get('ownerId', '') == request.auth.uid
+        && request.resource.data.get('createdAt', null) == request.time
+        && request.resource.data.get('updatedAt', null) == request.time
+        && isValidExperiment(request.resource.data)
+        && isValidParentProjectOwnedByCaller(request.resource.data.projectId);
+      allow update: if isOwnerResource()
+        && areImmutableFieldsUnchanged(['ownerId', 'projectId', 'createdAt'])
+        && request.resource.data.get('updatedAt', null) == request.time
+        && isValidExperiment(request.resource.data);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

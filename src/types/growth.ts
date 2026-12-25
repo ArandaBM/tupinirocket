@@ -1,0 +1,267 @@
+export type BusinessGoal =
+  | 'leads'
+  | 'checkout'
+  | 'saas_trial'
+  | 'demo_booking'
+  | 'engagement';
+
+export type PillarId = 'analisar' | 'hipotetizar' | 'experimentar' | 'crescer';
+
+export type FunnelStage = 'awareness' | 'consideration' | 'conversion' | 'friction';
+
+export type EventPriority = 'alta' | 'media' | 'baixa';
+
+export type TrackingEventStatus = 'proposed' | 'approved' | 'implemented';
+
+export type ExperimentStatus =
+  | 'backlog'
+  | 'ready'
+  | 'running'
+  | 'won'
+  | 'inconclusive'
+  | 'archived';
+
+export type AiProvider = 'local' | 'gemini' | 'openai';
+
+export interface ProjectRecord {
+  id: string;
+  ownerId?: string;
+  isDemo?: boolean;
+  name: string;
+  url: string;
+  goal: BusinessGoal;
+  industry: string;
+  ga4PropertyId?: string;
+  monthlyVisitors: number;
+  baselineConversionRate: number; // porcentagem 0..100
+  avgOrderValue: number; // R$
+  auditScore: number; // 0..100
+  auditSummary: string;
+  createdAt?: string | number;
+  updatedAt?: string | number;
+}
+
+export interface AuditCta {
+  text: string;
+  tag: string;
+  href?: string;
+  position: 'hero' | 'body' | 'footer';
+}
+
+export interface AuditForm {
+  id?: string;
+  action?: string;
+  fieldCount: number;
+  requiredCount: number;
+  hasPhoneOrCpf: boolean;
+  submitText?: string;
+}
+
+export interface AuditFinding {
+  id: string;
+  severity: 'alta' | 'media' | 'baixa';
+  category: 'mensuracao' | 'ux' | 'copy' | 'conversao' | 'confianca';
+  title: string;
+  description: string;
+}
+
+export interface PageAuditResult {
+  url: string;
+  mode: 'live_url' | 'raw_html' | 'demo_snapshot';
+  title: string;
+  metaDescription: string;
+  h1s: string[];
+  h2s: string[];
+  ctas: AuditCta[];
+  forms: AuditForm[];
+  socialProofSignals: string[];
+  detectedTrackers: string[];
+  wordCount: number;
+  auditScore: number;
+  auditSummary: string;
+  findings: AuditFinding[];
+  fetchedAt: string;
+}
+
+export interface Ga4DailyPoint {
+  date: string; // YYYY-MM-DD ou DD/MM
+  sessions: number;
+  conversions: number;
+  engagementRate: number; // 0..100
+}
+
+export interface Ga4FunnelStep {
+  step: string;
+  eventName: string;
+  users: number;
+  rateFromStart: number; // 0..100
+  dropOffPct: number; // 0..100
+}
+
+export interface Ga4ExistingEvent {
+  eventName: string;
+  count: number;
+  users: number;
+  isKeyEvent: boolean;
+}
+
+export interface Ga4ReportResult {
+  source: 'ga4_live' | 'sandbox_demo';
+  propertyId: string;
+  pagePath: string;
+  dateRangeLabel: string;
+  sessions: number;
+  users: number;
+  conversions: number;
+  conversionRate: number; // 0..100
+  engagementRate: number; // 0..100
+  avgEngagementSeconds: number;
+  bounceRate: number; // 0..100
+  dailySeries: Ga4DailyPoint[];
+  funnel: Ga4FunnelStep[];
+  existingEvents: Ga4ExistingEvent[];
+  missingKeyGaps: string[];
+  note?: string;
+}
+
+export interface TrackingEventParameter {
+  name: string;
+  type: 'string' | 'number' | 'boolean';
+  example: string;
+  description: string;
+}
+
+export interface TrackingEventProposal {
+  id: string;
+  ownerId?: string;
+  projectId: string;
+  eventName: string; // snake_case
+  funnelStage: FunnelStage;
+  priority: EventPriority;
+  trigger: string;
+  rationale: string;
+  parameters: TrackingEventParameter[];
+  parametersJson: string;
+  status: TrackingEventStatus;
+  persisted?: boolean;
+  createdAt?: string | number;
+  updatedAt?: string | number;
+}
+
+export interface ExperimentProposal {
+  id: string;
+  ownerId?: string;
+  projectId: string;
+  title: string;
+  hypothesis: string;
+  elementTarget: string;
+  controlCopy: string;
+  variantCopy: string;
+  primaryMetric: string;
+  guardrailMetric: string;
+  impact: number; // 1..10
+  confidence: number; // 1..10
+  ease: number; // 1..10
+  iceScore: number; // impact * confidence * ease
+  expectedLiftPct: number; // 0..200
+  status: ExperimentStatus;
+  controlVisitors: number;
+  controlConversions: number;
+  variantVisitors: number;
+  variantConversions: number;
+  learningNote: string;
+  persisted?: boolean;
+  createdAt?: string | number;
+  updatedAt?: string | number;
+}
+
+export interface AiRecommendationResponse {
+  source: 'gemini' | 'openai' | 'heuristic_local' | 'heuristic_fallback';
+  modelLabel: string;
+  executiveSummary: string;
+  warning?: string;
+  events: Omit<TrackingEventProposal, 'ownerId' | 'persisted' | 'createdAt' | 'updatedAt'>[];
+  experiments: Omit<ExperimentProposal, 'ownerId' | 'persisted' | 'createdAt' | 'updatedAt'>[];
+  generatedAt: string;
+}
+
+export interface MdeSensitivityRow {
+  mdeRelativePct: number;
+  targetRatePct: number;
+  samplePerVariant: number;
+  totalSample: number;
+  estimatedDays: number;
+}
+
+export interface AbSampleSizeResult {
+  baselineRatePct: number;
+  mdeRelativePct: number;
+  targetRatePct: number;
+  alpha: number;
+  power: number;
+  variants: number;
+  samplePerVariant: number;
+  totalSample: number;
+  dailyVisitors: number;
+  estimatedDays: number;
+  sensitivity: MdeSensitivityRow[];
+}
+
+export interface AbSignificanceResult {
+  controlRatePct: number;
+  variantRatePct: number;
+  absoluteLiftPct: number;
+  relativeLiftPct: number;
+  standardError: number;
+  zScore: number;
+  pValue: number;
+  confidenceLevelPct: number;
+  ciLowPct: number;
+  ciHighPct: number;
+  bayesianProbBBeatsA: number; // 0..100
+  isSignificant: boolean;
+  verdict: 'winner_variant' | 'winner_control' | 'inconclusive' | 'needs_data';
+  verdictLabel: string;
+  verdictSummary: string;
+}
+
+export interface AiConfigSession {
+  provider: AiProvider;
+  apiKey: string;
+}
+
+export interface Ga4ConfigSession {
+  propertyId: string;
+  accessToken: string;
+  pagePath: string;
+}
+
+export const GOAL_LABELS: Record<BusinessGoal, string> = {
+  saas_trial: 'Teste grátis / Cadastro SaaS',
+  checkout: 'Conclusão de checkout (E-commerce)',
+  leads: 'Geração de leads qualificados',
+  demo_booking: 'Agendamento de demonstração B2B',
+  engagement: 'Engajamento e retenção de conteúdo',
+};
+
+export const FUNNEL_STAGE_LABELS: Record<FunnelStage, string> = {
+  awareness: 'Descoberta',
+  consideration: 'Consideração',
+  conversion: 'Conversão',
+  friction: 'Fricção / Erro',
+};
+
+export const PRIORITY_LABELS: Record<EventPriority, string> = {
+  alta: 'Alta',
+  media: 'Média',
+  baixa: 'Baixa',
+};
+
+export const EXPERIMENT_STATUS_LABELS: Record<ExperimentStatus, string> = {
+  backlog: 'Backlog',
+  ready: 'Pronto',
+  running: 'Em teste',
+  won: 'Vencedor',
+  inconclusive: 'Inconclusivo',
+  archived: 'Arquivado',
+};

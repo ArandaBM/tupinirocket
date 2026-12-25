@@ -1,0 +1,304 @@
+{
+  "entities": {
+    "Project": {
+      "title": "Project",
+      "description": "Projeto ou página monitorada no TupiniRocket para análise GA4, auditoria e experimentação A/B.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID do usuário autenticado proprietário do projeto.",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Nome do projeto ou página.",
+          "maxLength": 120
+        },
+        "url": {
+          "type": "string",
+          "description": "URL completa da página analisada (esquema http/https em minúsculas e host sem espaços).",
+          "maxLength": 2048,
+          "pattern": "^https?://[^ \\t\\r\\n/?#@\\\\]+([/?#].*)?$"
+        },
+        "goal": {
+          "type": "string",
+          "description": "Objetivo principal de conversão (leads, checkout, saas_trial, demo_booking, engagement).",
+          "maxLength": 40
+        },
+        "industry": {
+          "type": "string",
+          "description": "Segmento ou vertical de negócio.",
+          "maxLength": 80
+        },
+        "ga4PropertyId": {
+          "type": "string",
+          "description": "ID numérico opcional da propriedade GA4 vinculada.",
+          "maxLength": 40,
+          "pattern": "^[0-9]{0,40}$"
+        },
+        "monthlyVisitors": {
+          "type": "integer",
+          "description": "Volume inteiro estimado de visitantes mensais."
+        },
+        "baselineConversionRate": {
+          "type": "number",
+          "description": "Taxa de conversão base em porcentagem (0 a 100)."
+        },
+        "avgOrderValue": {
+          "type": "number",
+          "description": "Ticket médio ou valor por conversão em reais."
+        },
+        "auditScore": {
+          "type": "integer",
+          "description": "Pontuação inteira de saúde da página (0 a 100)."
+        },
+        "auditSummary": {
+          "type": "string",
+          "description": "Resumo diagnóstico da auditoria da página.",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp de criação (Firestore timestamp)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp de última atualização (Firestore timestamp)."
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "url",
+        "goal",
+        "industry",
+        "monthlyVisitors",
+        "baselineConversionRate",
+        "avgOrderValue",
+        "auditScore",
+        "auditSummary",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TrackingEvent": {
+      "title": "TrackingEvent",
+      "description": "Evento GA4 recomendado e gerenciado no plano de mensuração de um projeto.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID do proprietário do evento.",
+          "maxLength": 128
+        },
+        "projectId": {
+          "type": "string",
+          "description": "ID do documento pai em /projects.",
+          "maxLength": 120
+        },
+        "eventName": {
+          "type": "string",
+          "description": "Nome do evento GA4 em snake_case.",
+          "maxLength": 40,
+          "pattern": "^[a-z][a-z0-9_]{1,39}$"
+        },
+        "funnelStage": {
+          "type": "string",
+          "description": "Etapa do funil (awareness, consideration, conversion, friction).",
+          "maxLength": 30
+        },
+        "priority": {
+          "type": "string",
+          "description": "Prioridade de implementação (alta, media, baixa).",
+          "maxLength": 20
+        },
+        "trigger": {
+          "type": "string",
+          "description": "Regra de disparo do evento na interface.",
+          "maxLength": 240
+        },
+        "rationale": {
+          "type": "string",
+          "description": "Justificativa analítica do evento para o objetivo.",
+          "maxLength": 600
+        },
+        "parametersJson": {
+          "type": "string",
+          "description": "Parâmetros recomendados serializados em JSON.",
+          "maxLength": 2000
+        },
+        "status": {
+          "type": "string",
+          "description": "Status de implantação (proposed, approved, implemented).",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp de criação (Firestore timestamp)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp de atualização (Firestore timestamp)."
+        }
+      },
+      "required": [
+        "ownerId",
+        "projectId",
+        "eventName",
+        "funnelStage",
+        "priority",
+        "trigger",
+        "rationale",
+        "parametersJson",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Experiment": {
+      "title": "Experiment",
+      "description": "Hipótese e teste A/B com priorização ICE e registro de resultados.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID do proprietário do experimento.",
+          "maxLength": 128
+        },
+        "projectId": {
+          "type": "string",
+          "description": "ID do documento pai em /projects.",
+          "maxLength": 120
+        },
+        "title": {
+          "type": "string",
+          "description": "Título conciso do teste A/B.",
+          "maxLength": 160
+        },
+        "hypothesis": {
+          "type": "string",
+          "description": "Hipótese estruturada (Se fizermos X, então Y, porque Z).",
+          "maxLength": 800
+        },
+        "elementTarget": {
+          "type": "string",
+          "description": "Elemento da página alvo da mudança.",
+          "maxLength": 120
+        },
+        "controlCopy": {
+          "type": "string",
+          "description": "Texto ou descrição da versão Controle (A).",
+          "maxLength": 400
+        },
+        "variantCopy": {
+          "type": "string",
+          "description": "Texto ou descrição da versão Variante (B).",
+          "maxLength": 400
+        },
+        "primaryMetric": {
+          "type": "string",
+          "description": "Métrica primária de sucesso.",
+          "maxLength": 100
+        },
+        "guardrailMetric": {
+          "type": "string",
+          "description": "Métrica de proteção (guardrail).",
+          "maxLength": 100
+        },
+        "impact": {
+          "type": "integer",
+          "description": "Pontuação inteira de Impacto ICE (1 a 10)."
+        },
+        "confidence": {
+          "type": "integer",
+          "description": "Pontuação inteira de Confiança ICE (1 a 10)."
+        },
+        "ease": {
+          "type": "integer",
+          "description": "Pontuação inteira de Facilidade ICE (1 a 10)."
+        },
+        "iceScore": {
+          "type": "integer",
+          "description": "Score composto inteiro ICE igual a impact * confidence * ease (1 a 1000)."
+        },
+        "expectedLiftPct": {
+          "type": "number",
+          "description": "Ganho relativo esperado em porcentagem (0 a 200)."
+        },
+        "status": {
+          "type": "string",
+          "description": "Estado no backlog (backlog, ready, running, won, inconclusive, archived).",
+          "maxLength": 20
+        },
+        "controlVisitors": {
+          "type": "integer",
+          "description": "Visitantes inteiros alocados no Controle (A)."
+        },
+        "controlConversions": {
+          "type": "integer",
+          "description": "Conversões inteiras registradas no Controle (A), <= controlVisitors."
+        },
+        "variantVisitors": {
+          "type": "integer",
+          "description": "Visitantes inteiros alocados na Variante (B)."
+        },
+        "variantConversions": {
+          "type": "integer",
+          "description": "Conversões inteiras registradas na Variante (B), <= variantVisitors."
+        },
+        "learningNote": {
+          "type": "string",
+          "description": "Aprendizado documentado ao concluir ou iterar o experimento.",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp de criação (Firestore timestamp)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp de atualização (Firestore timestamp)."
+        }
+      },
+      "required": [
+        "ownerId",
+        "projectId",
+        "title",
+        "hypothesis",
+        "elementTarget",
+        "controlCopy",
+        "variantCopy",
+        "primaryMetric",
+        "guardrailMetric",
+        "impact",
+        "confidence",
+        "ease",
+        "iceScore",
+        "expectedLiftPct",
+        "status",
+        "controlVisitors",
+        "controlConversions",
+        "variantVisitors",
+        "variantConversions",
+        "learningNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/projects/{projectId}": {
+      "schema": "Project",
+      "description": "Projetos e páginas analisadas por cada usuário autenticado."
+    },
+    "/trackingEvents/{eventId}": {
+      "schema": "TrackingEvent",
+      "description": "Eventos GA4 propostos, aprovados e implementados vinculados a um projeto."
+    },
+    "/experiments/{experimentId}": {
+      "schema": "Experiment",
+      "description": "Hipóteses e testes A/B priorizados com ICE e resultados vinculados a um projeto."
+    }
+  }
+}

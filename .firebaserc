@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "vertical-provider-nv0ns",
+    "production": "vertical-provider-nv0ns"
+  }
+}

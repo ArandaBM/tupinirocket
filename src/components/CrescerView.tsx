@@ -1,0 +1,609 @@
+import { useMemo, useState } from 'react';
+import {
+  EXPERIMENT_STATUS_LABELS,
+  FUNNEL_STAGE_LABELS,
+  GOAL_LABELS,
+  PRIORITY_LABELS,
+  type ExperimentProposal,
+  type Ga4ReportResult,
+  type PageAuditResult,
+  type ProjectRecord,
+  type TrackingEventProposal,
+} from '../types/growth';
+import {
+  IconArrowRight,
+  IconCrescer,
+  IconDownload,
+} from './BrandIcons';
+
+export interface CrescerViewProps {
+  project: ProjectRecord;
+  audit: PageAuditResult;
+  ga4: Ga4ReportResult;
+  events: TrackingEventProposal[];
+  experiments: ExperimentProposal[];
+  onOpenExperiment: (experimentId: string) => void;
+  onNotify: (message: string, tone?: 'success' | 'info' | 'error') => void;
+}
+
+function formatBRL(value: number): string {
+  return value.toLocaleString('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+    maximumFractionDigits: 0,
+  });
+}
+
+function triggerDownload(filename: string, content: string, mimeType: string) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+function slugifyFile(raw: string): string {
+  return raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48) || 'tupinirocket';
+}
+
+function escapeCsvCell(value: string): string {
+  const safe = value.replace(/"/g, '""');
+  return `"${safe}"`;
+}
+
+export function CrescerView({
+  project,
+  audit,
+  ga4,
+  events,
+  experiments,
+  onOpenExperiment,
+  onNotify,
+}: CrescerViewProps) {
+  const [simVisitors, setSimVisitors] = useState(Math.max(1000, project.monthlyVisitors));
+  const [simBaseRate, setSimBaseRate] = useState(Math.max(0.1, project.baselineConversionRate));
+  const [simLiftPct, setSimLiftPct] = useState(15);
+  const [simTicket, setSimTicket] = useState(Math.max(10, project.avgOrderValue));
+
+  const summary = useMemo(() => {
+    const implementedEvents = events.filter((e) => e.status === 'implemented').length;
+    const approvedEvents = events.filter((e) => e.status === 'approved').length;
+    const coveragePct = events.length > 0 ? Math.round((implementedEvents / events.length) * 100) : 0;
+
+    const runningExps = experiments.filter((e) => e.status === 'running').length;
+    const wonExps = experiments.filter((e) => e.status === 'won').length;
+    const rankedExps = [...experiments].sort((a, b) => b.iceScore - a.iceScore);
+    const learnings = experiments.filter(
+      (e) => e.learningNote.trim().length > 0 || e.status === 'won' || e.status === 'inconclusive'
+    );
+    const topIce = rankedExps[0]?.iceScore ?? 0;
+
+    return {
+      implementedEvents,
+      approvedEvents,
+      coveragePct,
+      runningExps,
+      wonExps,
+      rankedExps,
+      learnings,
+      topIce,
+    };
+  }, [events, experiments]);
+
+  const simulation = useMemo(() => {
+    const currentConversions = simVisitors * (simBaseRate / 100);
+    const projectedRate = simBaseRate * (1 + simLiftPct / 100);
+    const projectedConversions = simVisitors * (projectedRate / 100);
+    const extraConversions = Math.max(0, projectedConversions - currentConversions);
+
+    const currentRevenue = currentConversions * simTicket;
+    const projectedRevenue = projectedConversions * simTicket;
+    const incrementalMonthly = Math.max(0, projectedRevenue - currentRevenue);
+    const incrementalAnnual = incrementalMonthly * 12;
+
+    const barMax = Math.max(projectedRevenue, 1);
+    const currentWidthPct = Math.max(6, (currentRevenue / barMax) * 100);
+    const projectedWidthPct = 100;
+
+    return {
+      currentConversions,
+      projectedRate,
+      projectedConversions,
+      extraConversions,
+      currentRevenue,
+      projectedRevenue,
+      incrementalMonthly,
+      incrementalAnnual,
+      currentWidthPct,
+      projectedWidthPct,
+    };
+  }, [simVisitors, simBaseRate, simLiftPct, simTicket]);
+
+  const handleExportJson = () => {
+    const payload = {
+      platform: 'TupiniRocket',
+      exportedAt: new Date().toISOString(),
+      project: {
+        name: project.name,
+        url: project.url,
+        goal: project.goal,
+        industry: project.industry,
+        auditScore: audit.auditScore,
+      },
+      trackingPlan: events.map((ev) => ({
+        event_name: ev.eventName,
+        funnel_stage: ev.funnelStage,
+        priority: ev.priority,
+        status: ev.status,
+        trigger: ev.trigger,
+        rationale: ev.rationale,
+        parameters: ev.parameters,
+      })),
+    };
+    triggerDownload(
+      `plano-ga4-${slugifyFile(project.name)}.json`,
+      JSON.stringify(payload, null, 2),
+      'application/json;charset=utf-8'
+    );
+    onNotify('Plano GA4 exportado em JSON.', 'success');
+  };
+
+  const handleExportCsv = () => {
+    const header = [
+      'event_name',
+      'etapa_funil',
+      'prioridade',
+      'status',
+      'gatilho',
+      'justificativa',
+      'parametros',
+    ];
+    const rows = events.map((ev) => [
+      ev.eventName,
+      FUNNEL_STAGE_LABELS[ev.funnelStage],
+      PRIORITY_LABELS[ev.priority],
+      ev.status,
+      ev.trigger,
+      ev.rationale,
+      ev.parameters.map((p) => `${p.name}:${p.type}`).join('; '),
+    ]);
+    const csv = [header, ...rows]
+      .map((line) => line.map((cell) => escapeCsvCell(String(cell))).join(','))
+      .join('\n');
+
+    triggerDownload(
+      `plano-ga4-${slugifyFile(project.name)}.csv`,
+      `\uFEFF${csv}`,
+      'text/csv;charset=utf-8'
+    );
+    onNotify('Plano GA4 exportado em CSV.', 'success');
+  };
+
+  const handleExportMarkdown = () => {
+    const lines: string[] = [
+      `# Relatório Executivo de Crescimento — ${project.name}`,
+      '',
+      `**Plataforma:** TupiniRocket — FROM DATA TO GROWTH  `,
+      `**URL analisada:** ${project.url}  `,
+      `**Segmento:** ${project.industry}  `,
+      `**Objetivo principal:** ${GOAL_LABELS[project.goal]}  `,
+      `**Saúde da página:** ${audit.auditScore}/100  `,
+      `**Data do relatório:** ${new Date().toLocaleDateString('pt-BR')}`,
+      '',
+      '## 1. Diagnóstico executivo',
+      audit.auditSummary,
+      '',
+      `- **Sessões analisadas:** ${ga4.sessions.toLocaleString('pt-BR')}`,
+      `- **Taxa de conversão atual:** ${ga4.conversionRate.toFixed(2).replace('.', ',')}%`,
+      `- **Taxa de engajamento:** ${ga4.engagementRate.toFixed(1).replace('.', ',')}%`,
+      `- **Cobertura do plano GA4:** ${summary.implementedEvents}/${events.length} eventos implementados (${summary.coveragePct}%)`,
+      '',
+      '## 2. Simulação de receita incremental',
+      `- **Cenário simulado:** +${simLiftPct}% de lift relativo`,
+      `- **Conversão projetada:** ${simulation.projectedRate.toFixed(2).replace('.', ',')}%`,
+      `- **Conversões adicionais/mês:** +${Math.round(simulation.extraConversions).toLocaleString('pt-BR')}`,
+      `- **Receita incremental mensal:** ${formatBRL(simulation.incrementalMonthly)}`,
+      `- **Receita incremental anual:** ${formatBRL(simulation.incrementalAnnual)}`,
+      '',
+      '## 3. Ranking de experimentos (ICE)',
+      '| # | Experimento | Status | ICE | Lift est. | Métrica primária |',
+      '| --- | --- | --- | --- | --- | --- |',
+      ...summary.rankedExps.map(
+        (exp, i) =>
+          `| ${i + 1} | ${exp.title} | ${EXPERIMENT_STATUS_LABELS[exp.status]} | ${exp.iceScore} | +${exp.expectedLiftPct}% | ${exp.primaryMetric} |`
+      ),
+      '',
+      '## 4. Plano de eventos GA4',
+      ...events.map(
+        (ev) =>
+          `- **\`${ev.eventName}\`** (${FUNNEL_STAGE_LABELS[ev.funnelStage]} · prioridade ${PRIORITY_LABELS[ev.priority]} · status ${ev.status}): ${ev.trigger}`
+      ),
+    ];
+
+    if (summary.learnings.length > 0) {
+      lines.push('', '## 5. Aprendizados documentados');
+      summary.learnings.forEach((l) => {
+        lines.push(
+          `### ${l.title} (${EXPERIMENT_STATUS_LABELS[l.status]})`,
+          l.learningNote || 'Sem nota registrada ainda.',
+          ''
+        );
+      });
+    }
+
+    triggerDownload(
+      `relatorio-executivo-${slugifyFile(project.name)}.md`,
+      lines.join('\n'),
+      'text/markdown;charset=utf-8'
+    );
+    onNotify('Relatório Executivo exportado em Markdown.', 'success');
+  };
+
+  return (
+    <section className="tr-view" aria-labelledby="crescer-heading">
+      <div className="tr-view-intro">
+        <div className="tr-view-title-group">
+          <div className="tr-pillar-badge">
+            <span className="tr-pillar-icon-wrap">
+              <IconCrescer size={22} />
+            </span>
+            <span className="tr-pillar-eyebrow">Pilar 4 · Impacto &amp; Governança</span>
+          </div>
+          <h1 id="crescer-heading" className="tr-view-title">
+            Crescer com previsibilidade e documentação executiva
+          </h1>
+          <p className="tr-view-subtitle">
+            Consolide a maturidade de mensuração, simule o retorno financeiro dos experimentos e
+            exporte o plano pronto para liderança e implementação.
+          </p>
+        </div>
+
+        <div className="tr-view-actions">
+          <button type="button" className="tr-btn tr-btn-gold" onClick={handleExportMarkdown}>
+            <IconDownload size={16} />
+            Relatório Executivo
+          </button>
+        </div>
+      </div>
+
+      {/* KPIs executivos */}
+      <div className="tr-kpi-grid">
+        <div className="tr-kpi-card">
+          <span className="tr-kpi-label">Cobertura GA4 implementada</span>
+          <strong className="tr-kpi-value">{summary.coveragePct}%</strong>
+          <span className="tr-kpi-meta">
+            {summary.implementedEvents} de {events.length} eventos ativos · {summary.approvedEvents} aprovados
+          </span>
+        </div>
+        <div className="tr-kpi-card">
+          <span className="tr-kpi-label">Testes em execução / vencedores</span>
+          <strong className="tr-kpi-value">
+            {summary.runningExps} / {summary.wonExps}
+          </strong>
+          <span className="tr-kpi-meta">Total de {experiments.length} experimentos no ciclo</span>
+        </div>
+        <div className="tr-kpi-card">
+          <span className="tr-kpi-label">Aprendizados registrados</span>
+          <strong className="tr-kpi-value">{summary.learnings.length}</strong>
+          <span className="tr-kpi-meta">Biblioteca pronta para novos ciclos</span>
+        </div>
+        <div className="tr-kpi-card">
+          <span className="tr-kpi-label">Maior prioridade ICE</span>
+          <strong className="tr-kpi-value">{summary.topIce}</strong>
+          <span className="tr-kpi-meta">Escala máxima de 1.000 pontos</span>
+        </div>
+      </div>
+
+      {/* Simulador interativo de receita incremental */}
+      <article className="tr-card tr-simulator-card">
+        <div className="tr-card-header">
+          <div>
+            <h2 className="tr-card-title">Simulador de receita incremental</h2>
+            <p className="tr-card-desc">
+              Estime o impacto financeiro mensal e anual ao conquistar o lift esperado com seus
+              testes prioritários.
+            </p>
+          </div>
+          <div className="tr-preset-row" aria-label="Cenários rápidos de lift">
+            {[
+              { label: 'Conservador +8%', val: 8 },
+              { label: 'Base +15%', val: 15 },
+              { label: 'Otimista +25%', val: 25 },
+            ].map((p) => (
+              <button
+                key={p.val}
+                type="button"
+                className={`tr-preset-btn ${simLiftPct === p.val ? 'is-active' : ''}`}
+                onClick={() => setSimLiftPct(p.val)}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="tr-sim-grid">
+          <div className="tr-sim-controls">
+            <div className="tr-field">
+              <label htmlFor="sim-visitors" className="tr-label">
+                Visitantes mensais
+              </label>
+              <input
+                id="sim-visitors"
+                type="number"
+                min={0}
+                step={500}
+                className="tr-input"
+                value={simVisitors}
+                onChange={(e) => setSimVisitors(Math.max(0, Number(e.target.value) || 0))}
+              />
+            </div>
+
+            <div className="tr-field">
+              <label htmlFor="sim-base-cr" className="tr-label">
+                Conversão base (%)
+              </label>
+              <input
+                id="sim-base-cr"
+                type="number"
+                min={0}
+                max={100}
+                step={0.05}
+                className="tr-input"
+                value={simBaseRate}
+                onChange={(e) =>
+                  setSimBaseRate(Math.max(0, Math.min(100, Number(e.target.value) || 0)))
+                }
+              />
+            </div>
+
+            <div className="tr-field">
+              <label htmlFor="sim-ticket" className="tr-label">
+                Ticket médio / valor (R$)
+              </label>
+              <input
+                id="sim-ticket"
+                type="number"
+                min={0}
+                step={10}
+                className="tr-input"
+                value={simTicket}
+                onChange={(e) => setSimTicket(Math.max(0, Number(e.target.value) || 0))}
+              />
+            </div>
+
+            <div className="tr-field">
+              <label htmlFor="sim-lift" className="tr-label">
+                Lift relativo esperado: <strong>+{simLiftPct}%</strong>
+              </label>
+              <input
+                id="sim-lift"
+                type="range"
+                min={1}
+                max={60}
+                className="tr-range-full"
+                value={simLiftPct}
+                onChange={(e) => setSimLiftPct(Number(e.target.value))}
+              />
+            </div>
+          </div>
+
+          <div className="tr-sim-output">
+            <div className="tr-sim-highlight">
+              <span className="tr-sim-eyebrow">Receita incremental estimada / mês</span>
+              <strong className="tr-sim-big-number">
+                +{formatBRL(simulation.incrementalMonthly)}
+              </strong>
+              <span className="tr-sim-sub">
+                <strong>+{formatBRL(simulation.incrementalAnnual)}</strong> acumulados em 12 meses
+              </span>
+            </div>
+
+            <div className="tr-sim-bars">
+              <div className="tr-sim-bar-item">
+                <div className="tr-sim-bar-meta">
+                  <span>Cenário atual ({simBaseRate.toFixed(2).replace('.', ',')}%)</span>
+                  <strong>{formatBRL(simulation.currentRevenue)}/mês</strong>
+                </div>
+                <div className="tr-bar-track">
+                  <div
+                    className="tr-bar-fill"
+                    style={{ width: `${simulation.currentWidthPct}%`, background: 'var(--tr-blue)' }}
+                  />
+                </div>
+              </div>
+
+              <div className="tr-sim-bar-item">
+                <div className="tr-sim-bar-meta">
+                  <span>
+                    Projetado ({simulation.projectedRate.toFixed(2).replace('.', ',')}%) · +
+                    {Math.round(simulation.extraConversions).toLocaleString('pt-BR')} conv./mês
+                  </span>
+                  <strong className="tr-text-green">
+                    {formatBRL(simulation.projectedRevenue)}/mês
+                  </strong>
+                </div>
+                <div className="tr-bar-track">
+                  <div
+                    className="tr-bar-fill"
+                    style={{ width: `${simulation.projectedWidthPct}%`, background: 'var(--tr-green)' }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      {/* Exportações */}
+      <article className="tr-card">
+        <div className="tr-card-header">
+          <div>
+            <h2 className="tr-card-title">Central de exportação</h2>
+            <p className="tr-card-desc">
+              Baixe os entregáveis prontos para compartilhar com times de produto, análise e
+              gestão executiva.
+            </p>
+          </div>
+        </div>
+
+        <div className="tr-export-grid">
+          <button type="button" className="tr-export-tile" onClick={handleExportJson}>
+            <span className="tr-export-icon">
+              <IconDownload size={20} />
+            </span>
+            <strong>Exportar Plano GA4 (JSON)</strong>
+            <span>Estrutura completa com eventos, gatilhos e parâmetros tipados.</span>
+          </button>
+
+          <button type="button" className="tr-export-tile" onClick={handleExportCsv}>
+            <span className="tr-export-icon">
+              <IconDownload size={20} />
+            </span>
+            <strong>Exportar Plano GA4 (CSV)</strong>
+            <span>Planilha compatível para revisão conjunta e acompanhamento de implantação.</span>
+          </button>
+
+          <button type="button" className="tr-export-tile is-emphasis" onClick={handleExportMarkdown}>
+            <span className="tr-export-icon">
+              <IconDownload size={20} />
+            </span>
+            <strong>Exportar Relatório Executivo (Markdown)</strong>
+            <span>Diagnóstico, projeção financeira, ranking ICE e aprendizados consolidados.</span>
+          </button>
+        </div>
+      </article>
+
+      {/* Ranking ICE + Biblioteca de Aprendizados */}
+      <div className="tr-grid-2">
+        <article className="tr-card">
+          <div className="tr-card-header">
+            <div>
+              <h2 className="tr-card-title">Ranking ICE do ciclo</h2>
+              <p className="tr-card-desc">
+                Ordem recomendada de execução pelo potencial composto.
+              </p>
+            </div>
+          </div>
+          <div className="tr-table-wrap">
+            <table className="tr-table tr-table-responsive">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Experimento</th>
+                  <th>Status</th>
+                  <th>ICE</th>
+                  <th>
+                    <span className="sr-only">Ação</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {summary.rankedExps.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="tr-empty-cell tr-td-empty">
+                      Nenhum experimento priorizado neste ciclo ainda.
+                    </td>
+                  </tr>
+                ) : (
+                  summary.rankedExps.map((exp, idx) => (
+                    <tr key={exp.id}>
+                      <td data-label="#">
+                        <strong>{idx + 1}</strong>
+                      </td>
+                      <td data-label="Experimento">
+                        <strong className="tr-row-title">{exp.title}</strong>
+                        <span className="tr-muted-xs">+{exp.expectedLiftPct}% lift estimado</span>
+                      </td>
+                      <td data-label="Status">
+                        <span
+                          className={`tr-badge ${
+                            exp.status === 'won'
+                              ? 'tr-badge-green'
+                              : exp.status === 'running'
+                                ? 'tr-badge-blue'
+                                : exp.status === 'ready'
+                                  ? 'tr-badge-gold'
+                                  : 'tr-badge-muted'
+                          }`}
+                        >
+                          {EXPERIMENT_STATUS_LABELS[exp.status]}
+                        </span>
+                      </td>
+                      <td data-label="ICE">
+                        <strong>{exp.iceScore}</strong>
+                      </td>
+                      <td className="tr-td-actions" data-label="Ação">
+                        <button
+                          type="button"
+                          className="tr-btn tr-btn-ghost tr-btn-sm"
+                          onClick={() => onOpenExperiment(exp.id)}
+                        >
+                          Abrir
+                          <IconArrowRight size={13} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <article className="tr-card">
+          <div className="tr-card-header">
+            <div>
+              <h2 className="tr-card-title">Biblioteca de aprendizados</h2>
+              <p className="tr-card-desc">
+                Descobertas validadas ou inconclusivas para evitar retrabalho em testes futuros.
+              </p>
+            </div>
+          </div>
+
+          {summary.learnings.length === 0 ? (
+            <p className="tr-muted-sm">
+              Ainda não há notas de aprendizado registradas. Preencha as conclusões no pilar
+              Experimentar.
+            </p>
+          ) : (
+            <ul className="tr-learnings-list">
+              {summary.learnings.map((item) => (
+                <li key={item.id} className="tr-learning-item">
+                  <div className="tr-finding-head">
+                    <span
+                      className={`tr-badge ${
+                        item.status === 'won'
+                          ? 'tr-badge-green'
+                          : item.status === 'running'
+                            ? 'tr-badge-blue'
+                            : 'tr-badge-gold'
+                      }`}
+                    >
+                      {EXPERIMENT_STATUS_LABELS[item.status]}
+                    </span>
+                    <span className="tr-muted-xs">ICE {item.iceScore}</span>
+                  </div>
+                  <strong className="tr-finding-title">{item.title}</strong>
+                  <p className="tr-finding-desc">
+                    {item.learningNote || 'Resultado registrado; adicione uma síntese do aprendizado.'}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </article>
+      </div>
+    </section>
+  );
+}

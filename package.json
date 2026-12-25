@@ -1,0 +1,35 @@
+{
+  "name": "tupinirocket",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "TupiniRocket — From Data to Growth | Plataforma de Growth Analytics, Mensuração GA4 e Experimentação A/B assistida por IA.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "start": "node server.js",
+    "test": "node --test tests/engine.test.mjs",
+    "lint:rules": "npx eslint firestore.rules"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0",
+    "express": "^4.21.2",
+    "firebase-admin": "^13.2.0"
+  },
+  "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "0.0.2",
+    "@types/express": "^5.0.0",
+    "@types/react": "^19.0.8",
+    "@types/react-dom": "^19.0.3",
+    "@vitejs/plugin-react": "^4.3.4",
+    "eslint": "^9.0.0",
+    "firebase": "^11.4.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  }
+}
