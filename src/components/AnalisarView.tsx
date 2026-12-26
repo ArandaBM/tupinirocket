@@ -21,6 +21,12 @@ import {
   IconTrash,
 } from './BrandIcons';
 import { TaxonomyAuditCard } from './TaxonomyAuditCard';
+import {
+  IntegrationRequiredCard,
+  IntegrationSourceBadge,
+  resolveDataSourceMode,
+  type DataSourceMode,
+} from './IntegrationGateBanner';
 
 const CompetitorComparePanel = lazy(() =>
   import('./CompetitorComparePanel').then((m) => ({ default: m.CompetitorComparePanel }))
@@ -33,9 +39,6 @@ export interface AuditFormValues {
   mode: 'url' | 'html';
   goal: BusinessGoal;
   industry: string;
-  monthlyVisitors: number;
-  baselineConversionRate: number;
-  avgOrderValue: number;
 }
 
 export interface AnalisarViewProps {
@@ -48,6 +51,7 @@ export interface AnalisarViewProps {
   isRefreshingGa4: boolean;
   isSavingProject: boolean;
   hasLiveGa4: boolean;
+  dataSourceMode?: DataSourceMode;
   taxonomy?: TaxonomyAuditResult;
   onSelectProject: (projectId: string, isDemo: boolean) => void;
   onRunAudit: (values: AuditFormValues) => Promise<void>;
@@ -109,6 +113,7 @@ export function AnalisarView({
   isRefreshingGa4,
   isSavingProject,
   hasLiveGa4,
+  dataSourceMode,
   taxonomy,
   onSelectProject,
   onRunAudit,
@@ -130,10 +135,16 @@ export function AnalisarView({
   const [rawHtml, setRawHtml] = useState('');
   const [goal, setGoal] = useState<BusinessGoal>(activeProject.goal);
   const [industry, setIndustry] = useState(activeProject.industry);
-  const [monthlyVisitors, setMonthlyVisitors] = useState(String(activeProject.monthlyVisitors));
-  const [baselineRate, setBaselineRate] = useState(String(activeProject.baselineConversionRate));
-  const [avgOrderValue, setAvgOrderValue] = useState(String(activeProject.avgOrderValue));
   const [hoveredDay, setHoveredDay] = useState<number | null>(null);
+
+  const effectiveMode: DataSourceMode =
+    dataSourceMode ??
+    resolveDataSourceMode(activeProject.isDemo, hasLiveGa4 && ga4.source === 'ga4_live');
+
+  const displayMonthlyVisitors =
+    effectiveMode === 'ga4_live' && ga4.sessions > 0
+      ? ga4.sessions
+      : activeProject.monthlyVisitors;
 
   const openEditorForNew = () => {
     setMode('url');
@@ -142,9 +153,6 @@ export function AnalisarView({
     setRawHtml('');
     setGoal('leads');
     setIndustry('');
-    setMonthlyVisitors('15000');
-    setBaselineRate('2.5');
-    setAvgOrderValue('300');
     setShowAuditForm(true);
   };
 
@@ -155,9 +163,6 @@ export function AnalisarView({
     setRawHtml('');
     setGoal(activeProject.goal);
     setIndustry(activeProject.industry);
-    setMonthlyVisitors(String(activeProject.monthlyVisitors));
-    setBaselineRate(String(activeProject.baselineConversionRate));
-    setAvgOrderValue(String(activeProject.avgOrderValue));
     setShowAuditForm(true);
   };
 
@@ -170,9 +175,6 @@ export function AnalisarView({
       mode,
       goal,
       industry: industry.trim() || 'Digital',
-      monthlyVisitors: Math.max(0, Number(monthlyVisitors) || 0),
-      baselineConversionRate: Math.max(0, Math.min(100, Number(baselineRate) || 0)),
-      avgOrderValue: Math.max(0, Number(avgOrderValue) || 0),
     });
     setShowAuditForm(false);
   };
@@ -382,51 +384,36 @@ export function AnalisarView({
               />
             </div>
 
-            <div className="tr-field">
-              <label htmlFor="audit-visitors" className="tr-label">
-                Visitantes / mês
-              </label>
-              <input
-                id="audit-visitors"
-                type="number"
-                min={0}
-                step={100}
-                className="tr-input"
-                value={monthlyVisitors}
-                onChange={(e) => setMonthlyVisitors(e.target.value)}
-              />
-            </div>
+          </div>
 
-            <div className="tr-field">
-              <label htmlFor="audit-cr" className="tr-label">
-                Conversão base (%)
-              </label>
-              <input
-                id="audit-cr"
-                type="number"
-                min={0}
-                max={100}
-                step={0.05}
-                className="tr-input"
-                value={baselineRate}
-                onChange={(e) => setBaselineRate(e.target.value)}
-              />
-            </div>
-
-            <div className="tr-field">
-              <label htmlFor="audit-aov" className="tr-label">
-                Ticket médio (R$)
-              </label>
-              <input
-                id="audit-aov"
-                type="number"
-                min={0}
-                step={10}
-                className="tr-input"
-                value={avgOrderValue}
-                onChange={(e) => setAvgOrderValue(e.target.value)}
-              />
-            </div>
+          <div
+            className={`tr-int-form-note${hasLiveGa4 ? ' is-live' : ''}`}
+            role="note"
+          >
+            {hasLiveGa4 ? (
+              <>
+                <IntegrationSourceBadge mode="ga4_live" compact />
+                <span>
+                  Visitantes e taxa de conversão serão sincronizados automaticamente da propriedade
+                  GA4 conectada após a auditoria.
+                </span>
+              </>
+            ) : (
+              <>
+                <span>
+                  <strong>Dados vindos da integração:</strong> visitantes, conversão base e ticket
+                  médio são carregados automaticamente do <strong>Google Analytics 4</strong> (sem
+                  digitação manual).
+                </span>
+                <button
+                  type="button"
+                  className="tr-btn tr-btn-ghost tr-btn-sm"
+                  onClick={onOpenIntegrations}
+                >
+                  Conectar GA4
+                </button>
+              </>
+            )}
           </div>
 
           {mode === 'html' ? (
@@ -472,12 +459,10 @@ export function AnalisarView({
         <article className="tr-card tr-project-hero">
           <div className="tr-project-meta-row">
             <span className={`tr-badge ${activeProject.isDemo ? 'tr-badge-gold' : 'tr-badge-green'}`}>
-              {activeProject.isDemo ? 'Cenário de demonstração' : 'Projeto salvo'}
+              {activeProject.isDemo ? 'Cenário de demonstração' : 'Projeto auditado'}
             </span>
             <span className="tr-badge tr-badge-navy">{activeProject.industry}</span>
-            <span className="tr-badge tr-badge-muted">
-              {ga4.source === 'ga4_live' ? 'GA4 ao vivo' : 'Base ilustrativa GA4'}
-            </span>
+            <IntegrationSourceBadge mode={effectiveMode} compact />
           </div>
 
           <h2 className="tr-project-name">{activeProject.name}</h2>
@@ -496,11 +481,19 @@ export function AnalisarView({
             </div>
             <div>
               <dt>Tráfego mensal</dt>
-              <dd>{activeProject.monthlyVisitors.toLocaleString('pt-BR')} vis.</dd>
+              <dd>
+                {effectiveMode === 'integration_required' || displayMonthlyVisitors <= 0
+                  ? 'Via GA4'
+                  : `${displayMonthlyVisitors.toLocaleString('pt-BR')} vis.`}
+              </dd>
             </div>
             <div>
               <dt>Ticket médio</dt>
-              <dd>{formatCurrencyBRL(activeProject.avgOrderValue)}</dd>
+              <dd>
+                {effectiveMode === 'integration_required' || activeProject.avgOrderValue <= 0
+                  ? 'Via GA4 Ecommerce'
+                  : formatCurrencyBRL(activeProject.avgOrderValue)}
+              </dd>
             </div>
             <div>
               <dt>Palavras na página</dt>
@@ -514,7 +507,7 @@ export function AnalisarView({
               <IconArrowRight size={16} />
             </button>
             <button type="button" className="tr-btn tr-btn-ghost" onClick={openEditorForCurrent}>
-              Editar dados
+              Editar página
             </button>
             {hasLiveGa4 ? (
               <button
@@ -594,351 +587,475 @@ export function AnalisarView({
           <h3 className="tr-score-title">Saúde de conversão</h3>
           <p className="tr-muted-sm">
             {audit.findings.length} diagnóstico{audit.findings.length === 1 ? '' : 's'} levantado
-            {audit.findings.length === 1 ? '' : 's'} · {ga4.missingKeyGaps.length} lacuna
-            {ga4.missingKeyGaps.length === 1 ? '' : 's'} de rastreamento.
+            {audit.findings.length === 1 ? '' : 's'}
+            {effectiveMode === 'integration_required'
+              ? ' · conecte o GA4 para auditar lacunas.'
+              : ` · ${ga4.missingKeyGaps.length} lacuna${ga4.missingKeyGaps.length === 1 ? '' : 's'} de rastreamento.`}
           </p>
         </article>
       </div>
 
-      {/* KPIs GA4 */}
-      <div className="tr-kpi-grid" role="region" aria-label="Indicadores principais do período">
-        <div className="tr-kpi-card">
-          <span className="tr-kpi-label">Sessões ({ga4.dateRangeLabel.split(' ')[0]} {ga4.dateRangeLabel.split(' ')[1]})</span>
-          <strong className="tr-kpi-value">{ga4.sessions.toLocaleString('pt-BR')}</strong>
-          <span className="tr-kpi-meta">{ga4.users.toLocaleString('pt-BR')} usuários únicos</span>
-        </div>
-        <div className="tr-kpi-card">
-          <span className="tr-kpi-label">Taxa de conversão</span>
-          <strong className="tr-kpi-value">{ga4.conversionRate.toFixed(2).replace('.', ',')}%</strong>
-          <span className="tr-kpi-meta">{ga4.conversions.toLocaleString('pt-BR')} conversões no período</span>
-        </div>
-        <div className="tr-kpi-card">
-          <span className="tr-kpi-label">Taxa de engajamento</span>
-          <strong className="tr-kpi-value">{ga4.engagementRate.toFixed(1).replace('.', ',')}%</strong>
-          <span className="tr-kpi-meta">Rejeição de {ga4.bounceRate.toFixed(1).replace('.', ',')}%</span>
-        </div>
-        <div className="tr-kpi-card">
-          <span className="tr-kpi-label">Tempo médio engajado</span>
-          <strong className="tr-kpi-value">{formatDuration(ga4.avgEngagementSeconds)}</strong>
-          <span className="tr-kpi-meta">Caminho {ga4.pagePath}</span>
-        </div>
-      </div>
+      {effectiveMode === 'integration_required' ? (
+        <>
+          <IntegrationRequiredCard
+            title="Conecte o Google Analytics 4 para carregar telemetria e funil"
+            description="Sessões, usuários, taxa de conversão, tendência diária, funil por etapa e lacunas de mensuração vêm diretamente da sua propriedade GA4. Nenhum número é digitado manualmente ou estimado."
+            integrationLabel="Google Analytics 4"
+            signals={[
+              'Sessões & usuários',
+              'Taxa de conversão',
+              'Tendência de 14 dias',
+              'Funil por etapa',
+              'Eventos ativos e lacunas',
+            ]}
+            onConnect={onOpenIntegrations}
+          />
 
-      {ga4.note ? (
-        <div className="tr-note-banner" role="note">
-          <IconAlert size={16} />
-          <span>{ga4.note}</span>
-        </div>
-      ) : null}
-
-      {/* Gráfico de tendência 14 dias + Funil de conversão */}
-      <div className="tr-grid-2">
-        <article className="tr-card">
-          <div className="tr-card-header">
-            <div>
-              <h2 className="tr-card-title">Tendência diária (14 dias)</h2>
-              <p className="tr-card-desc">
-                Sessões diárias (barras azuis) e conversões (linha verde).
-              </p>
-            </div>
-            <div className="tr-legend">
-              <span className="tr-legend-item">
-                <i style={{ background: 'var(--tr-blue)' }} /> Sessões
-              </span>
-              <span className="tr-legend-item">
-                <i style={{ background: 'var(--tr-green)' }} /> Conversões
-              </span>
-            </div>
-          </div>
-
-          <div className="tr-chart-wrap">
-            <svg
-              viewBox="0 0 600 220"
-              className="tr-trend-svg"
-              role="img"
-              aria-label="Gráfico de tendência de sessões e conversões nos últimos 14 dias"
-            >
-              {/* Linhas horizontais de guia */}
-              {[0, 0.25, 0.5, 0.75, 1].map((t) => {
-                const y = 20 + (1 - t) * 155;
-                return (
-                  <g key={t}>
-                    <line
-                      x1="50"
-                      y1={y}
-                      x2="588"
-                      y2={y}
-                      stroke="#E8EDF2"
-                      strokeWidth="1"
-                    />
-                    <text
-                      x="44"
-                      y={y + 4}
-                      textAnchor="end"
-                      fill="#516273"
-                      fontSize="12"
-                    >
-                      {Math.round(chartStats.maxSessions * t)}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {/* Barras de sessões */}
-              {chartStats.series.map((pt, idx) => {
-                const step = 534 / Math.max(chartStats.series.length, 1);
-                const barW = Math.max(12, step * 0.56);
-                const x = 52 + idx * step + (step - barW) / 2;
-                const h = Math.max(4, (pt.sessions / chartStats.maxSessions) * 155);
-                const y = 175 - h;
-                const isActive = hoveredDay === idx;
-                const showDateLabel =
-                  (chartStats.series.length - 1 - idx) % 2 === 0;
-                return (
-                  <g
-                    key={pt.date}
-                    onMouseEnter={() => setHoveredDay(idx)}
-                    onMouseLeave={() => setHoveredDay(null)}
-                    onClick={() => setHoveredDay(idx)}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <rect
-                      x={x}
-                      y={y}
-                      width={barW}
-                      height={h}
-                      rx="4"
-                      fill={isActive ? '#FFB511' : '#1565AA'}
-                      opacity={isActive ? 1 : 0.85}
-                    />
-                    {showDateLabel ? (
-                      <text
-                        x={x + barW / 2}
-                        y="200"
-                        textAnchor="middle"
-                        fill="#516273"
-                        fontSize="12"
-                      >
-                        {pt.date}
-                      </text>
-                    ) : null}
-                  </g>
-                );
-              })}
-
-              {/* Linha de conversões */}
-              <polyline
-                fill="none"
-                stroke="#2D6237"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                points={chartStats.series
-                  .map((pt, idx) => {
-                    const step = 534 / Math.max(chartStats.series.length, 1);
-                    const cx = 52 + idx * step + step / 2;
-                    const cy = 175 - (pt.conversions / chartStats.maxConversions) * 130;
-                    return `${cx},${cy}`;
-                  })
-                  .join(' ')}
-              />
-
-              {/* Pontos da linha de conversões */}
-              {chartStats.series.map((pt, idx) => {
-                const step = 534 / Math.max(chartStats.series.length, 1);
-                const cx = 52 + idx * step + step / 2;
-                const cy = 175 - (pt.conversions / chartStats.maxConversions) * 130;
-                return (
-                  <circle
-                    key={`c-${pt.date}`}
-                    cx={cx}
-                    cy={cy}
-                    r={hoveredDay === idx ? 5 : 3.2}
-                    fill="#FFFFFF"
-                    stroke="#2D6237"
-                    strokeWidth="2.2"
-                  />
-                );
-              })}
-            </svg>
-
-            <div className="tr-chart-readout" aria-live="polite">
-              {activePoint ? (
-                <>
-                  <strong>{activePoint.date}</strong> · {activePoint.sessions.toLocaleString('pt-BR')} sessões ·{' '}
-                  {activePoint.conversions} conversões ·{' '}
-                  {activePoint.engagementRate.toFixed(1).replace('.', ',')}% engajamento
-                </>
-              ) : (
-                <span>Passe o cursor ou toque em um dia para ver o detalhamento exato.</span>
-              )}
-            </div>
-          </div>
-        </article>
-
-        <article className="tr-card">
-          <div className="tr-card-header">
-            <div>
-              <h2 className="tr-card-title">Funil de conversão e quedas</h2>
-              <p className="tr-card-desc">
-                Proporção de usuários que avançam em cada etapa monitorada.
-              </p>
-            </div>
-          </div>
-
-          <div className="tr-funnel-list">
-            {ga4.funnel.map((step, index) => (
-              <div key={step.eventName} className="tr-funnel-row">
-                <div className="tr-funnel-top">
-                  <div>
-                    <span className="tr-funnel-step-num">{index + 1}</span>
-                    <strong className="tr-funnel-step-name">{step.step}</strong>
-                    <code className="tr-inline-code">{step.eventName}</code>
-                  </div>
-                  <div className="tr-funnel-metrics">
-                    <strong>{step.users.toLocaleString('pt-BR')}</strong>
-                    <span className="tr-muted-sm">({step.rateFromStart.toFixed(1).replace('.', ',')}%)</span>
-                  </div>
-                </div>
-                <div className="tr-bar-track" aria-hidden="true">
-                  <div
-                    className="tr-bar-fill"
-                    style={{
-                      width: `${Math.max(4, Math.min(100, step.rateFromStart))}%`,
-                      background:
-                        index === ga4.funnel.length - 1 ? 'var(--tr-green)' : 'var(--tr-blue)',
-                    }}
-                  />
-                </div>
-                {index > 0 ? (
-                  <p className="tr-funnel-drop">
-                    Queda nesta passagem:{' '}
-                    <strong className={step.dropOffPct >= 60 ? 'tr-text-alert' : ''}>
-                      -{step.dropOffPct.toFixed(1).replace('.', ',')}%
-                    </strong>
-                  </p>
-                ) : null}
+          <article className="tr-card">
+            <div className="tr-card-header">
+              <div>
+                <h2 className="tr-card-title">Diagnósticos da auditoria técnica</h2>
+                <p className="tr-card-desc">
+                  Achados reais da inspeção da página, priorizados por severidade para apoiar
+                  hipóteses de alto impacto.
+                </p>
               </div>
-            ))}
-          </div>
-        </article>
-      </div>
-
-      {/* Eventos detectados vs. Lacunas */}
-      <div className="tr-grid-2">
-        <article className="tr-card">
-          <div className="tr-card-header">
-            <div>
-              <h2 className="tr-card-title">Eventos já detectados vs. lacunas</h2>
-              <p className="tr-card-desc">
-                Compare o que já é coletado com os sinais críticos que faltam para otimizar o funil.
-              </p>
-            </div>
-          </div>
-
-          <div className="tr-split-columns">
-            <div>
-              <h3 className="tr-mini-heading">
-                <IconCheck size={15} className="tr-text-green" /> Detectados agora
-              </h3>
-              <ul className="tr-plain-list">
-                {ga4.existingEvents.map((ev) => (
-                  <li key={ev.eventName} className="tr-list-row">
-                    <div>
-                      <code className="tr-inline-code">{ev.eventName}</code>
-                      {ev.isKeyEvent ? (
-                        <span className="tr-badge tr-badge-green">Chave</span>
-                      ) : null}
-                    </div>
-                    <span className="tr-muted-sm">
-                      {ev.count.toLocaleString('pt-BR')} disp.
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div>
-              <h3 className="tr-mini-heading">
-                <IconAlert size={15} className="tr-text-alert" /> Lacunas recomendadas
-              </h3>
-              {ga4.missingKeyGaps.length === 0 ? (
-                <p className="tr-muted-sm">Nenhuma lacuna crítica detectada neste momento.</p>
-              ) : (
-                <ul className="tr-plain-list">
-                  {ga4.missingKeyGaps.map((gap) => (
-                    <li key={gap} className="tr-list-row">
-                      <code className="tr-inline-code is-gap">{gap}</code>
-                      <span className="tr-badge tr-badge-gold">Falta medir</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
               <button
                 type="button"
-                className="tr-btn tr-btn-ghost tr-mt-3"
+                className="tr-btn tr-btn-ghost tr-btn-sm"
                 onClick={onGoToHipotetizar}
               >
                 Gerar especificações de eventos
                 <IconArrowRight size={15} />
               </button>
             </div>
-          </div>
-        </article>
 
-        <article className="tr-card">
-          <div className="tr-card-header">
-            <div>
-              <h2 className="tr-card-title">Diagnósticos da auditoria</h2>
-              <p className="tr-card-desc">
-                Achados priorizados por severidade para apoiar hipóteses de alto impacto.
+            {audit.findings.length === 0 ? (
+              <p className="tr-muted-sm">
+                Nenhum achado crítico adicional encontrado nesta inspeção da página.
               </p>
+            ) : (
+              <ul className="tr-findings-list">
+                {audit.findings.map((finding) => (
+                  <li key={finding.id} className="tr-finding-item">
+                    <div className="tr-finding-head">
+                      <span
+                        className={`tr-badge ${
+                          finding.severity === 'alta'
+                            ? 'tr-badge-alert'
+                            : finding.severity === 'media'
+                              ? 'tr-badge-gold'
+                              : 'tr-badge-blue'
+                        }`}
+                      >
+                        {SEVERITY_LABELS[finding.severity]}
+                      </span>
+                      <span className="tr-badge tr-badge-muted">
+                        {CATEGORY_LABELS[finding.category]}
+                      </span>
+                    </div>
+                    <strong className="tr-finding-title">{finding.title}</strong>
+                    <p className="tr-finding-desc">{finding.description}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <div className="tr-audit-footnote">
+              <span>
+                <strong>{audit.ctas.length}</strong> CTAs identificados
+              </span>
+              <span>
+                <strong>{audit.forms.length}</strong> formulário
+                {audit.forms.length === 1 ? '' : 's'}
+              </span>
+              <span>
+                <strong>{audit.detectedTrackers.length}</strong> rastreador
+                {audit.detectedTrackers.length === 1 ? '' : 'es'} detectado
+                {audit.detectedTrackers.length === 1 ? '' : 's'}
+              </span>
+            </div>
+
+            {audit.detectedTrackers.length > 0 ? (
+              <div className="tr-inline-badges tr-mt-3" aria-label="Rastreadores detectados no HTML">
+                {audit.detectedTrackers.map((tracker) => (
+                  <span key={tracker} className="tr-badge tr-badge-info">
+                    {tracker}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+          </article>
+        </>
+      ) : (
+        <>
+          <div className="tr-int-section-bar">
+            <h2 className="tr-card-title">Telemetria &amp; funil do período</h2>
+            <IntegrationSourceBadge
+              mode={effectiveMode}
+              onConnectGa4={onOpenIntegrations}
+            />
+          </div>
+
+          {/* KPIs GA4 */}
+          <div className="tr-kpi-grid" role="region" aria-label="Indicadores principais do período">
+            <div className="tr-kpi-card">
+              <span className="tr-kpi-label">
+                Sessões ({ga4.dateRangeLabel.split(' ')[0]} {ga4.dateRangeLabel.split(' ')[1]})
+              </span>
+              <strong className="tr-kpi-value">{ga4.sessions.toLocaleString('pt-BR')}</strong>
+              <span className="tr-kpi-meta">{ga4.users.toLocaleString('pt-BR')} usuários únicos</span>
+            </div>
+            <div className="tr-kpi-card">
+              <span className="tr-kpi-label">Taxa de conversão</span>
+              <strong className="tr-kpi-value">
+                {ga4.conversionRate.toFixed(2).replace('.', ',')}%
+              </strong>
+              <span className="tr-kpi-meta">
+                {ga4.conversions.toLocaleString('pt-BR')} conversões no período
+              </span>
+            </div>
+            <div className="tr-kpi-card">
+              <span className="tr-kpi-label">Taxa de engajamento</span>
+              <strong className="tr-kpi-value">
+                {ga4.engagementRate.toFixed(1).replace('.', ',')}%
+              </strong>
+              <span className="tr-kpi-meta">
+                Rejeição de {ga4.bounceRate.toFixed(1).replace('.', ',')}%
+              </span>
+            </div>
+            <div className="tr-kpi-card">
+              <span className="tr-kpi-label">Tempo médio engajado</span>
+              <strong className="tr-kpi-value">{formatDuration(ga4.avgEngagementSeconds)}</strong>
+              <span className="tr-kpi-meta">Caminho {ga4.pagePath}</span>
             </div>
           </div>
 
-          <ul className="tr-findings-list">
-            {audit.findings.map((finding) => (
-              <li key={finding.id} className="tr-finding-item">
-                <div className="tr-finding-head">
-                  <span
-                    className={`tr-badge ${
-                      finding.severity === 'alta'
-                        ? 'tr-badge-alert'
-                        : finding.severity === 'media'
-                          ? 'tr-badge-gold'
-                          : 'tr-badge-blue'
-                    }`}
-                  >
-                    {SEVERITY_LABELS[finding.severity]}
+          {ga4.note ? (
+            <div className="tr-note-banner" role="note">
+              <IconAlert size={16} />
+              <span>{ga4.note}</span>
+            </div>
+          ) : null}
+
+          {/* Gráfico de tendência 14 dias + Funil de conversão */}
+          <div className="tr-grid-2">
+            <article className="tr-card">
+              <div className="tr-card-header">
+                <div>
+                  <h2 className="tr-card-title">Tendência diária (14 dias)</h2>
+                  <p className="tr-card-desc">
+                    Sessões diárias (barras azuis) e conversões (linha verde).
+                  </p>
+                </div>
+                <div className="tr-legend">
+                  <span className="tr-legend-item">
+                    <i style={{ background: 'var(--tr-blue)' }} /> Sessões
                   </span>
-                  <span className="tr-badge tr-badge-muted">
-                    {CATEGORY_LABELS[finding.category]}
+                  <span className="tr-legend-item">
+                    <i style={{ background: 'var(--tr-green)' }} /> Conversões
                   </span>
                 </div>
-                <strong className="tr-finding-title">{finding.title}</strong>
-                <p className="tr-finding-desc">{finding.description}</p>
-              </li>
-            ))}
-          </ul>
+              </div>
 
-          <div className="tr-audit-footnote">
-            <span>
-              <strong>{audit.ctas.length}</strong> CTAs identificados
-            </span>
-            <span>
-              <strong>{audit.forms.length}</strong> formulário
-              {audit.forms.length === 1 ? '' : 's'}
-            </span>
-            <span>
-              <strong>{audit.detectedTrackers.length}</strong> rastreador
-              {audit.detectedTrackers.length === 1 ? '' : 'es'} ativo
-              {audit.detectedTrackers.length === 1 ? '' : 's'}
-            </span>
+              <div className="tr-chart-wrap">
+                <svg
+                  viewBox="0 0 600 220"
+                  className="tr-trend-svg"
+                  role="img"
+                  aria-label="Gráfico de tendência de sessões e conversões nos últimos 14 dias"
+                >
+                  {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+                    const y = 20 + (1 - t) * 155;
+                    return (
+                      <g key={t}>
+                        <line
+                          x1="50"
+                          y1={y}
+                          x2="588"
+                          y2={y}
+                          stroke="#E8EDF2"
+                          strokeWidth="1"
+                        />
+                        <text
+                          x="44"
+                          y={y + 4}
+                          textAnchor="end"
+                          fill="#516273"
+                          fontSize="12"
+                        >
+                          {Math.round(chartStats.maxSessions * t)}
+                        </text>
+                      </g>
+                    );
+                  })}
+
+                  {chartStats.series.map((pt, idx) => {
+                    const step = 534 / Math.max(chartStats.series.length, 1);
+                    const barW = Math.max(12, step * 0.56);
+                    const x = 52 + idx * step + (step - barW) / 2;
+                    const h = Math.max(4, (pt.sessions / chartStats.maxSessions) * 155);
+                    const y = 175 - h;
+                    const isActive = hoveredDay === idx;
+                    const showDateLabel = (chartStats.series.length - 1 - idx) % 2 === 0;
+                    return (
+                      <g
+                        key={pt.date}
+                        onMouseEnter={() => setHoveredDay(idx)}
+                        onMouseLeave={() => setHoveredDay(null)}
+                        onClick={() => setHoveredDay(idx)}
+                        style={{ cursor: 'pointer' }}
+                      >
+                        <rect
+                          x={x}
+                          y={y}
+                          width={barW}
+                          height={h}
+                          rx="4"
+                          fill={isActive ? '#FFB511' : '#1565AA'}
+                          opacity={isActive ? 1 : 0.85}
+                        />
+                        {showDateLabel ? (
+                          <text
+                            x={x + barW / 2}
+                            y="200"
+                            textAnchor="middle"
+                            fill="#516273"
+                            fontSize="12"
+                          >
+                            {pt.date}
+                          </text>
+                        ) : null}
+                      </g>
+                    );
+                  })}
+
+                  <polyline
+                    fill="none"
+                    stroke="#2D6237"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    points={chartStats.series
+                      .map((pt, idx) => {
+                        const step = 534 / Math.max(chartStats.series.length, 1);
+                        const cx = 52 + idx * step + step / 2;
+                        const cy = 175 - (pt.conversions / chartStats.maxConversions) * 130;
+                        return `${cx},${cy}`;
+                      })
+                      .join(' ')}
+                  />
+
+                  {chartStats.series.map((pt, idx) => {
+                    const step = 534 / Math.max(chartStats.series.length, 1);
+                    const cx = 52 + idx * step + step / 2;
+                    const cy = 175 - (pt.conversions / chartStats.maxConversions) * 130;
+                    return (
+                      <circle
+                        key={`c-${pt.date}`}
+                        cx={cx}
+                        cy={cy}
+                        r={hoveredDay === idx ? 5 : 3.2}
+                        fill="#FFFFFF"
+                        stroke="#2D6237"
+                        strokeWidth="2.2"
+                      />
+                    );
+                  })}
+                </svg>
+
+                <div className="tr-chart-readout" aria-live="polite">
+                  {activePoint ? (
+                    <>
+                      <strong>{activePoint.date}</strong> ·{' '}
+                      {activePoint.sessions.toLocaleString('pt-BR')} sessões ·{' '}
+                      {activePoint.conversions} conversões ·{' '}
+                      {activePoint.engagementRate.toFixed(1).replace('.', ',')}% engajamento
+                    </>
+                  ) : (
+                    <span>Passe o cursor ou toque em um dia para ver o detalhamento exato.</span>
+                  )}
+                </div>
+              </div>
+            </article>
+
+            <article className="tr-card">
+              <div className="tr-card-header">
+                <div>
+                  <h2 className="tr-card-title">Funil de conversão e quedas</h2>
+                  <p className="tr-card-desc">
+                    Proporção de usuários que avançam em cada etapa monitorada.
+                  </p>
+                </div>
+              </div>
+
+              <div className="tr-funnel-list">
+                {ga4.funnel.map((step, index) => (
+                  <div key={step.eventName} className="tr-funnel-row">
+                    <div className="tr-funnel-top">
+                      <div>
+                        <span className="tr-funnel-step-num">{index + 1}</span>
+                        <strong className="tr-funnel-step-name">{step.step}</strong>
+                        <code className="tr-inline-code">{step.eventName}</code>
+                      </div>
+                      <div className="tr-funnel-metrics">
+                        <strong>{step.users.toLocaleString('pt-BR')}</strong>
+                        <span className="tr-muted-sm">
+                          ({step.rateFromStart.toFixed(1).replace('.', ',')}%)
+                        </span>
+                      </div>
+                    </div>
+                    <div className="tr-bar-track" aria-hidden="true">
+                      <div
+                        className="tr-bar-fill"
+                        style={{
+                          width: `${Math.max(4, Math.min(100, step.rateFromStart))}%`,
+                          background:
+                            index === ga4.funnel.length - 1 ? 'var(--tr-green)' : 'var(--tr-blue)',
+                        }}
+                      />
+                    </div>
+                    {index > 0 ? (
+                      <p className="tr-funnel-drop">
+                        Queda nesta passagem:{' '}
+                        <strong className={step.dropOffPct >= 60 ? 'tr-text-alert' : ''}>
+                          -{step.dropOffPct.toFixed(1).replace('.', ',')}%
+                        </strong>
+                      </p>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            </article>
           </div>
-        </article>
-      </div>
 
-      {taxonomy ? (
+          {/* Eventos detectados vs. Lacunas */}
+          <div className="tr-grid-2">
+            <article className="tr-card">
+              <div className="tr-card-header">
+                <div>
+                  <h2 className="tr-card-title">Eventos já detectados vs. lacunas</h2>
+                  <p className="tr-card-desc">
+                    Compare o que já é coletado com os sinais críticos que faltam para otimizar o
+                    funil.
+                  </p>
+                </div>
+              </div>
+
+              <div className="tr-split-columns">
+                <div>
+                  <h3 className="tr-mini-heading">
+                    <IconCheck size={15} className="tr-text-green" /> Detectados agora
+                  </h3>
+                  <ul className="tr-plain-list">
+                    {ga4.existingEvents.map((ev) => (
+                      <li key={ev.eventName} className="tr-list-row">
+                        <div>
+                          <code className="tr-inline-code">{ev.eventName}</code>
+                          {ev.isKeyEvent ? (
+                            <span className="tr-badge tr-badge-green">Chave</span>
+                          ) : null}
+                        </div>
+                        <span className="tr-muted-sm">
+                          {ev.count.toLocaleString('pt-BR')} disp.
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div>
+                  <h3 className="tr-mini-heading">
+                    <IconAlert size={15} className="tr-text-alert" /> Lacunas recomendadas
+                  </h3>
+                  {ga4.missingKeyGaps.length === 0 ? (
+                    <p className="tr-muted-sm">Nenhuma lacuna crítica detectada neste momento.</p>
+                  ) : (
+                    <ul className="tr-plain-list">
+                      {ga4.missingKeyGaps.map((gap) => (
+                        <li key={gap} className="tr-list-row">
+                          <code className="tr-inline-code is-gap">{gap}</code>
+                          <span className="tr-badge tr-badge-gold">Falta medir</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <button
+                    type="button"
+                    className="tr-btn tr-btn-ghost tr-mt-3"
+                    onClick={onGoToHipotetizar}
+                  >
+                    Gerar especificações de eventos
+                    <IconArrowRight size={15} />
+                  </button>
+                </div>
+              </div>
+            </article>
+
+            <article className="tr-card">
+              <div className="tr-card-header">
+                <div>
+                  <h2 className="tr-card-title">Diagnósticos da auditoria</h2>
+                  <p className="tr-card-desc">
+                    Achados priorizados por severidade para apoiar hipóteses de alto impacto.
+                  </p>
+                </div>
+              </div>
+
+              <ul className="tr-findings-list">
+                {audit.findings.map((finding) => (
+                  <li key={finding.id} className="tr-finding-item">
+                    <div className="tr-finding-head">
+                      <span
+                        className={`tr-badge ${
+                          finding.severity === 'alta'
+                            ? 'tr-badge-alert'
+                            : finding.severity === 'media'
+                              ? 'tr-badge-gold'
+                              : 'tr-badge-blue'
+                        }`}
+                      >
+                        {SEVERITY_LABELS[finding.severity]}
+                      </span>
+                      <span className="tr-badge tr-badge-muted">
+                        {CATEGORY_LABELS[finding.category]}
+                      </span>
+                    </div>
+                    <strong className="tr-finding-title">{finding.title}</strong>
+                    <p className="tr-finding-desc">{finding.description}</p>
+                  </li>
+                ))}
+              </ul>
+
+              <div className="tr-audit-footnote">
+                <span>
+                  <strong>{audit.ctas.length}</strong> CTAs identificados
+                </span>
+                <span>
+                  <strong>{audit.forms.length}</strong> formulário
+                  {audit.forms.length === 1 ? '' : 's'}
+                </span>
+                <span>
+                  <strong>{audit.detectedTrackers.length}</strong> rastreador
+                  {audit.detectedTrackers.length === 1 ? '' : 'es'} ativo
+                  {audit.detectedTrackers.length === 1 ? '' : 's'}
+                </span>
+              </div>
+            </article>
+          </div>
+        </>
+      )}
+
+      {effectiveMode === 'integration_required' ? (
+        <IntegrationRequiredCard
+          compact
+          title="Auditoria de taxonomia aguardando GA4"
+          description="A auditoria de taxonomia compara o plano de eventos do projeto com os eventos reais recebidos na sua propriedade GA4. Conecte a integração para medir maturidade, cobertura e higiene snake_case."
+          integrationLabel="Google Analytics 4"
+          signals={['Cobertura por etapa', 'Higiene snake_case', 'Eventos fora do plano']}
+          onConnect={onOpenIntegrations}
+        />
+      ) : taxonomy ? (
         <TaxonomyAuditCard
           taxonomy={taxonomy}
           onImportEvent={onImportUndocumentedEvent}

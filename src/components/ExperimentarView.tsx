@@ -23,6 +23,12 @@ import {
   IconTrash,
   IconWand,
 } from './BrandIcons';
+import {
+  IntegrationRequiredCard,
+  IntegrationSourceBadge,
+  resolveDataSourceMode,
+  type DataSourceMode,
+} from './IntegrationGateBanner';
 
 const AdvancedStatsLab = lazy(() =>
   import('./AdvancedStatsLab').then((m) => ({ default: m.AdvancedStatsLab }))
@@ -33,6 +39,8 @@ export interface ExperimentarViewProps {
   experiments: ExperimentProposal[];
   activeExperimentId: string | null;
   busyExperimentId: string | null;
+  dataSourceMode?: DataSourceMode;
+  onOpenIntegrations?: () => void;
   onSelectExperiment: (experimentId: string) => void;
   onUpdateExperimentLocal: (
     experimentId: string,
@@ -70,6 +78,8 @@ export function ExperimentarView({
   experiments,
   activeExperimentId,
   busyExperimentId,
+  dataSourceMode,
+  onOpenIntegrations,
   onSelectExperiment,
   onUpdateExperimentLocal,
   onSaveExperiment,
@@ -87,6 +97,9 @@ export function ExperimentarView({
   const [showNewInput, setShowNewInput] = useState(false);
   const [samplePlanNote, setSamplePlanNote] = useState<string | null>(null);
 
+  const effectiveMode: DataSourceMode =
+    dataSourceMode ?? resolveDataSourceMode(project.isDemo, false);
+
   const activeExperiment =
     experiments.find((e) => e.id === activeExperimentId) ?? experiments[0] ?? null;
 
@@ -98,7 +111,14 @@ export function ExperimentarView({
     setShowNewInput(false);
   };
 
-  const dailyVisitors = Math.max(20, Math.round(project.monthlyVisitors / 30));
+  const dailyVisitors =
+    effectiveMode === 'integration_required' || project.monthlyVisitors <= 0
+      ? 0
+      : Math.round(project.monthlyVisitors / 30);
+  const baselineRatePct =
+    effectiveMode === 'integration_required' || project.baselineConversionRate <= 0
+      ? 0
+      : project.baselineConversionRate;
 
   const controlCr =
     activeExperiment && activeExperiment.controlVisitors > 0
@@ -363,96 +383,88 @@ export function ExperimentarView({
             />
           </article>
 
-          {/* Registro rápido de resultados + nota de aprendizado */}
+          {/* Registro de resultados somente leitura + nota de aprendizado */}
           <article className="tr-card">
             <div className="tr-card-header">
               <div>
                 <h2 className="tr-card-title">Resultados coletados &amp; aprendizado</h2>
                 <p className="tr-card-desc">
-                  Atualize os números observados no Controle (A) e na Variante (B). Os valores
-                  alimentam automaticamente a calculadora estatística abaixo.
+                  Visitantes e conversões de Controle (A) e Variante (B) chegam via integração com
+                  o Google Analytics 4. Registre abaixo a leitura e decisão do time.
                 </p>
               </div>
-              {activeExperiment.controlVisitors > 0 && activeExperiment.variantVisitors > 0 ? (
-                <span
-                  className={`tr-badge ${rawLift >= 0 ? 'tr-badge-green' : 'tr-badge-alert'}`}
-                >
-                  Lift observado: {rawLift >= 0 ? '+' : ''}
-                  {rawLift.toFixed(1).replace('.', ',')}%
-                </span>
-              ) : null}
+              <div className="tr-inline-badges">
+                <IntegrationSourceBadge
+                  mode={effectiveMode}
+                  onConnectGa4={onOpenIntegrations}
+                  compact
+                />
+                {effectiveMode !== 'integration_required' &&
+                activeExperiment.controlVisitors > 0 &&
+                activeExperiment.variantVisitors > 0 ? (
+                  <span
+                    className={`tr-badge ${rawLift >= 0 ? 'tr-badge-green' : 'tr-badge-alert'}`}
+                  >
+                    Lift observado: {rawLift >= 0 ? '+' : ''}
+                    {rawLift.toFixed(1).replace('.', ',')}%
+                  </span>
+                ) : null}
+              </div>
             </div>
 
-            <div className="tr-form-grid-4">
-              <div className="tr-field">
-                <label htmlFor="res-ctrl-vis" className="tr-label">
-                  Visitantes A (Controle)
-                </label>
-                <input
-                  id="res-ctrl-vis"
-                  type="number"
-                  min={0}
-                  className="tr-input"
-                  value={activeExperiment.controlVisitors}
-                  onChange={(e) =>
-                    onUpdateExperimentLocal(activeExperiment.id, {
-                      controlVisitors: Math.max(0, Number(e.target.value) || 0),
-                    })
-                  }
-                />
+            {effectiveMode === 'integration_required' ? (
+              <IntegrationRequiredCard
+                compact
+                title="Visitantes e conversões por variante aguardando GA4"
+                description="Os resultados do Controle (A) e da Variante (B) são coletados automaticamente via evento experiment_impression e evento de conversão no Google Analytics 4. Nenhum valor é digitado manualmente."
+                integrationLabel="Google Analytics 4"
+                signals={[
+                  'experiment_impression (A/B)',
+                  'Conversões por variante',
+                  'Taxa e lift observados',
+                ]}
+                onConnect={onOpenIntegrations}
+              />
+            ) : (
+              <div
+                className="tr-int-readonly-grid"
+                role="region"
+                aria-label="Métricas observadas do experimento (somente leitura)"
+              >
+                <div className="tr-int-readonly-cell">
+                  <span className="tr-int-readonly-label">Visitantes A (Controle)</span>
+                  <strong className="tr-int-readonly-value">
+                    {activeExperiment.controlVisitors.toLocaleString('pt-BR')}
+                  </strong>
+                  <span className="tr-int-readonly-sub">Exposições medidas</span>
+                </div>
+                <div className="tr-int-readonly-cell">
+                  <span className="tr-int-readonly-label">Conversões A</span>
+                  <strong className="tr-int-readonly-value">
+                    {activeExperiment.controlConversions.toLocaleString('pt-BR')}
+                  </strong>
+                  <span className="tr-int-readonly-sub">
+                    Taxa {controlCr.toFixed(2).replace('.', ',')}%
+                  </span>
+                </div>
+                <div className="tr-int-readonly-cell">
+                  <span className="tr-int-readonly-label">Visitantes B (Variante)</span>
+                  <strong className="tr-int-readonly-value">
+                    {activeExperiment.variantVisitors.toLocaleString('pt-BR')}
+                  </strong>
+                  <span className="tr-int-readonly-sub">Exposições medidas</span>
+                </div>
+                <div className="tr-int-readonly-cell">
+                  <span className="tr-int-readonly-label">Conversões B</span>
+                  <strong className="tr-int-readonly-value">
+                    {activeExperiment.variantConversions.toLocaleString('pt-BR')}
+                  </strong>
+                  <span className="tr-int-readonly-sub">
+                    Taxa {variantCr.toFixed(2).replace('.', ',')}%
+                  </span>
+                </div>
               </div>
-              <div className="tr-field">
-                <label htmlFor="res-ctrl-conv" className="tr-label">
-                  Conversões A ({controlCr.toFixed(2).replace('.', ',')}%)
-                </label>
-                <input
-                  id="res-ctrl-conv"
-                  type="number"
-                  min={0}
-                  className="tr-input"
-                  value={activeExperiment.controlConversions}
-                  onChange={(e) =>
-                    onUpdateExperimentLocal(activeExperiment.id, {
-                      controlConversions: Math.max(0, Number(e.target.value) || 0),
-                    })
-                  }
-                />
-              </div>
-              <div className="tr-field">
-                <label htmlFor="res-var-vis" className="tr-label">
-                  Visitantes B (Variante)
-                </label>
-                <input
-                  id="res-var-vis"
-                  type="number"
-                  min={0}
-                  className="tr-input"
-                  value={activeExperiment.variantVisitors}
-                  onChange={(e) =>
-                    onUpdateExperimentLocal(activeExperiment.id, {
-                      variantVisitors: Math.max(0, Number(e.target.value) || 0),
-                    })
-                  }
-                />
-              </div>
-              <div className="tr-field">
-                <label htmlFor="res-var-conv" className="tr-label">
-                  Conversões B ({variantCr.toFixed(2).replace('.', ',')}%)
-                </label>
-                <input
-                  id="res-var-conv"
-                  type="number"
-                  min={0}
-                  className="tr-input"
-                  value={activeExperiment.variantConversions}
-                  onChange={(e) =>
-                    onUpdateExperimentLocal(activeExperiment.id, {
-                      variantConversions: Math.max(0, Number(e.target.value) || 0),
-                    })
-                  }
-                />
-              </div>
-            </div>
+            )}
 
             <div className="tr-field tr-mt-4">
               <label htmlFor="exp-learning-note" className="tr-label">
@@ -483,16 +495,18 @@ export function ExperimentarView({
                 onClick={() => onSaveExperiment(activeExperiment)}
               >
                 <IconSave size={15} />
-                {busyExperimentId === activeExperiment.id ? 'Salvando...' : 'Salvar resultados'}
+                {busyExperimentId === activeExperiment.id ? 'Salvando...' : 'Salvar aprendizado'}
               </button>
             </div>
           </article>
 
           {/* Calculadora estatística A/B */}
           <AbCalculator
-            key={`${activeExperiment.id}-${activeExperiment.controlVisitors}-${activeExperiment.controlConversions}-${activeExperiment.variantVisitors}-${activeExperiment.variantConversions}`}
+            key={`${activeExperiment.id}-${activeExperiment.controlVisitors}-${activeExperiment.controlConversions}-${activeExperiment.variantVisitors}-${activeExperiment.variantConversions}-${effectiveMode}`}
+            dataSourceMode={effectiveMode}
+            onOpenIntegrations={onOpenIntegrations}
             initialDailyVisitors={dailyVisitors}
-            initialBaselineRatePct={project.baselineConversionRate > 0 ? project.baselineConversionRate : 2.5}
+            initialBaselineRatePct={baselineRatePct}
             initialControlVisitors={activeExperiment.controlVisitors}
             initialControlConversions={activeExperiment.controlConversions}
             initialVariantVisitors={activeExperiment.variantVisitors}
@@ -515,9 +529,9 @@ export function ExperimentarView({
             >
               <AdvancedStatsLab
                 experiment={activeExperiment}
-                baselineRatePct={
-                  project.baselineConversionRate > 0 ? project.baselineConversionRate : 2.5
-                }
+                baselineRatePct={baselineRatePct}
+                dataSourceMode={effectiveMode}
+                onOpenIntegrations={onOpenIntegrations}
                 onEvaluateSequential={onEvaluateSequential}
                 onEvaluateMultiVariant={onEvaluateMultiVariant}
                 onEvaluateGuardrails={onEvaluateGuardrails}

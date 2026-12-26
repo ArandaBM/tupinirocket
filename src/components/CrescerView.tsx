@@ -21,6 +21,12 @@ import {
   IconPrinter,
   IconShare,
 } from './BrandIcons';
+import {
+  IntegrationRequiredCard,
+  IntegrationSourceBadge,
+  resolveDataSourceMode,
+  type DataSourceMode,
+} from './IntegrationGateBanner';
 
 const EvolutionTimelineCard = lazy(() =>
   import('./EvolutionTimelineCard').then((m) => ({ default: m.EvolutionTimelineCard }))
@@ -35,6 +41,8 @@ export interface CrescerViewProps {
   snapshots?: AuditSnapshotRecord[];
   taxonomyMaturityScore?: number;
   isSavingSnapshot?: boolean;
+  dataSourceMode?: DataSourceMode;
+  onOpenIntegrations?: () => void;
   onCaptureSnapshot?: (label: string) => Promise<void> | void;
   onDeleteSnapshot?: (id: string) => Promise<void> | void;
   onOpenExperiment: (experimentId: string) => void;
@@ -89,6 +97,8 @@ export function CrescerView({
   snapshots,
   taxonomyMaturityScore,
   isSavingSnapshot = false,
+  dataSourceMode,
+  onOpenIntegrations,
   onCaptureSnapshot,
   onDeleteSnapshot,
   onOpenExperiment,
@@ -98,10 +108,48 @@ export function CrescerView({
   onOpenShareReport,
   onNotify,
 }: CrescerViewProps) {
-  const [simVisitors, setSimVisitors] = useState(Math.max(1000, project.monthlyVisitors));
-  const [simBaseRate, setSimBaseRate] = useState(Math.max(0.1, project.baselineConversionRate));
+  const effectiveMode: DataSourceMode =
+    dataSourceMode ??
+    resolveDataSourceMode(project.isDemo, ga4.source === 'ga4_live');
+
+  const baseline = useMemo(() => {
+    if (effectiveMode === 'integration_required') {
+      return { visitors: 0, baseRate: 0, ticket: 0 };
+    }
+    const isLive = effectiveMode === 'ga4_live' && ga4.source === 'ga4_live';
+    const visitors = isLive
+      ? Math.max(0, ga4.sessions || project.monthlyVisitors)
+      : Math.max(0, project.monthlyVisitors);
+    const baseRate = isLive
+      ? Math.max(0, ga4.conversionRate || project.baselineConversionRate)
+      : Math.max(0, project.baselineConversionRate);
+    const ticket = Math.max(0, project.avgOrderValue);
+    return { visitors, baseRate, ticket };
+  }, [
+    effectiveMode,
+    ga4.conversionRate,
+    ga4.sessions,
+    ga4.source,
+    project.avgOrderValue,
+    project.baselineConversionRate,
+    project.monthlyVisitors,
+  ]);
+
+  const simVisitors = baseline.visitors;
+  const simBaseRate = baseline.baseRate;
+  const simTicket = baseline.ticket;
   const [simLiftPct, setSimLiftPct] = useState(15);
-  const [simTicket, setSimTicket] = useState(Math.max(10, project.avgOrderValue));
+
+  const missingSimulatorData =
+    effectiveMode === 'integration_required' ||
+    simVisitors <= 0 ||
+    simBaseRate <= 0 ||
+    simTicket <= 0;
+  const missingOnlyTicket =
+    effectiveMode === 'ga4_live' &&
+    simVisitors > 0 &&
+    simBaseRate > 0 &&
+    simTicket <= 0;
 
   const summary = useMemo(() => {
     const implementedEvents = events.filter((e) => e.status === 'implemented').length;
@@ -252,11 +300,17 @@ export function CrescerView({
       `- **Cobertura do plano GA4:** ${summary.implementedEvents}/${events.length} eventos implementados (${summary.coveragePct}%)`,
       '',
       '## 2. Simulação de receita incremental',
-      `- **Cenário simulado:** +${simLiftPct}% de lift relativo`,
-      `- **Conversão projetada:** ${simulation.projectedRate.toFixed(2).replace('.', ',')}%`,
-      `- **Conversões adicionais/mês:** +${Math.round(simulation.extraConversions).toLocaleString('pt-BR')}`,
-      `- **Receita incremental mensal:** ${formatBRL(simulation.incrementalMonthly)}`,
-      `- **Receita incremental anual:** ${formatBRL(simulation.incrementalAnnual)}`,
+      ...(missingSimulatorData
+        ? [
+            '- Aguardando integração completa com Google Analytics 4 e GA4 Ecommerce (ticket médio) para projetar impacto financeiro.',
+          ]
+        : [
+            `- **Cenário simulado:** +${simLiftPct}% de lift relativo`,
+            `- **Conversão projetada:** ${simulation.projectedRate.toFixed(2).replace('.', ',')}%`,
+            `- **Conversões adicionais/mês:** +${Math.round(simulation.extraConversions).toLocaleString('pt-BR')}`,
+            `- **Receita incremental mensal:** ${formatBRL(simulation.incrementalMonthly)}`,
+            `- **Receita incremental anual:** ${formatBRL(simulation.incrementalAnnual)}`,
+          ]),
       '',
       '## 3. Ranking de experimentos (ICE)',
       '| # | Experimento | Status | ICE | Lift est. | Métrica primária |',
@@ -369,141 +423,195 @@ export function CrescerView({
       <article className="tr-card tr-simulator-card">
         <div className="tr-card-header">
           <div>
-            <h2 className="tr-card-title">Simulador de receita incremental</h2>
+            <div className="tr-inline-badges tr-mb-2">
+              <h2 className="tr-card-title">Simulador de receita incremental</h2>
+              <IntegrationSourceBadge
+                mode={effectiveMode}
+                onConnectGa4={!missingSimulatorData ? onOpenIntegrations : undefined}
+                compact
+              />
+            </div>
             <p className="tr-card-desc">
-              Estime o impacto financeiro mensal e anual ao conquistar o lift esperado com seus
-              testes prioritários.
+              Estime o impacto financeiro mensal e anual variando apenas o lift esperado sobre a
+              base sincronizada do projeto.
             </p>
           </div>
-          <div className="tr-preset-row" aria-label="Cenários rápidos de lift">
-            {[
-              { label: 'Conservador +8%', val: 8 },
-              { label: 'Base +15%', val: 15 },
-              { label: 'Otimista +25%', val: 25 },
-            ].map((p) => (
-              <button
-                key={p.val}
-                type="button"
-                className={`tr-preset-btn ${simLiftPct === p.val ? 'is-active' : ''}`}
-                onClick={() => setSimLiftPct(p.val)}
+          {!missingSimulatorData ? (
+            <div className="tr-preset-row" aria-label="Cenários rápidos de lift">
+              {[
+                { label: 'Conservador +8%', val: 8 },
+                { label: 'Base +15%', val: 15 },
+                { label: 'Otimista +25%', val: 25 },
+              ].map((p) => (
+                <button
+                  key={p.val}
+                  type="button"
+                  className={`tr-preset-btn ${simLiftPct === p.val ? 'is-active' : ''}`}
+                  onClick={() => setSimLiftPct(p.val)}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        {missingSimulatorData ? (
+          <div className="tr-sim-gate-stack">
+            {missingOnlyTicket ? (
+              <div
+                className="tr-int-readonly-grid is-cols-3 tr-mb-4"
+                role="region"
+                aria-label="Métricas base sincronizadas com GA4"
               >
-                {p.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="tr-sim-grid">
-          <div className="tr-sim-controls">
-            <div className="tr-field">
-              <label htmlFor="sim-visitors" className="tr-label">
-                Visitantes mensais
-              </label>
-              <input
-                id="sim-visitors"
-                type="number"
-                min={0}
-                step={500}
-                className="tr-input"
-                value={simVisitors}
-                onChange={(e) => setSimVisitors(Math.max(0, Number(e.target.value) || 0))}
-              />
-            </div>
-
-            <div className="tr-field">
-              <label htmlFor="sim-base-cr" className="tr-label">
-                Conversão base (%)
-              </label>
-              <input
-                id="sim-base-cr"
-                type="number"
-                min={0}
-                max={100}
-                step={0.05}
-                className="tr-input"
-                value={simBaseRate}
-                onChange={(e) =>
-                  setSimBaseRate(Math.max(0, Math.min(100, Number(e.target.value) || 0)))
-                }
-              />
-            </div>
-
-            <div className="tr-field">
-              <label htmlFor="sim-ticket" className="tr-label">
-                Ticket médio / valor (R$)
-              </label>
-              <input
-                id="sim-ticket"
-                type="number"
-                min={0}
-                step={10}
-                className="tr-input"
-                value={simTicket}
-                onChange={(e) => setSimTicket(Math.max(0, Number(e.target.value) || 0))}
-              />
-            </div>
-
-            <div className="tr-field">
-              <label htmlFor="sim-lift" className="tr-label">
-                Lift relativo esperado: <strong>+{simLiftPct}%</strong>
-              </label>
-              <input
-                id="sim-lift"
-                type="range"
-                min={1}
-                max={60}
-                className="tr-range-full"
-                value={simLiftPct}
-                onChange={(e) => setSimLiftPct(Number(e.target.value))}
-              />
-            </div>
-          </div>
-
-          <div className="tr-sim-output">
-            <div className="tr-sim-highlight">
-              <span className="tr-sim-eyebrow">Receita incremental estimada / mês</span>
-              <strong className="tr-sim-big-number">
-                +{formatBRL(simulation.incrementalMonthly)}
-              </strong>
-              <span className="tr-sim-sub">
-                <strong>+{formatBRL(simulation.incrementalAnnual)}</strong> acumulados em 12 meses
-              </span>
-            </div>
-
-            <div className="tr-sim-bars">
-              <div className="tr-sim-bar-item">
-                <div className="tr-sim-bar-meta">
-                  <span>Cenário atual ({simBaseRate.toFixed(2).replace('.', ',')}%)</span>
-                  <strong>{formatBRL(simulation.currentRevenue)}/mês</strong>
-                </div>
-                <div className="tr-bar-track">
-                  <div
-                    className="tr-bar-fill"
-                    style={{ width: `${simulation.currentWidthPct}%`, background: 'var(--tr-blue)' }}
-                  />
-                </div>
-              </div>
-
-              <div className="tr-sim-bar-item">
-                <div className="tr-sim-bar-meta">
-                  <span>
-                    Projetado ({simulation.projectedRate.toFixed(2).replace('.', ',')}%) · +
-                    {Math.round(simulation.extraConversions).toLocaleString('pt-BR')} conv./mês
-                  </span>
-                  <strong className="tr-text-green">
-                    {formatBRL(simulation.projectedRevenue)}/mês
+                <div className="tr-int-readonly-cell">
+                  <span className="tr-int-readonly-label">Visitantes mensais</span>
+                  <strong className="tr-int-readonly-value">
+                    {simVisitors.toLocaleString('pt-BR')}
                   </strong>
+                  <span className="tr-int-readonly-sub">Sincronizado com GA4</span>
                 </div>
-                <div className="tr-bar-track">
-                  <div
-                    className="tr-bar-fill"
-                    style={{ width: `${simulation.projectedWidthPct}%`, background: 'var(--tr-green)' }}
-                  />
+                <div className="tr-int-readonly-cell">
+                  <span className="tr-int-readonly-label">Conversão base</span>
+                  <strong className="tr-int-readonly-value">
+                    {simBaseRate.toFixed(2).replace('.', ',')}%
+                  </strong>
+                  <span className="tr-int-readonly-sub">Sincronizado com GA4</span>
+                </div>
+                <div className="tr-int-readonly-cell">
+                  <span className="tr-int-readonly-label">Ticket médio (R$)</span>
+                  <strong className="tr-int-readonly-value">Pendente</strong>
+                  <span className="tr-int-readonly-sub">Via GA4 Ecommerce / CRM</span>
+                </div>
+              </div>
+            ) : null}
+
+            <IntegrationRequiredCard
+              title={
+                missingOnlyTicket
+                  ? 'Integre o ticket médio para calcular receita incremental'
+                  : 'Conecte o Google Analytics 4 para simular receita incremental'
+              }
+              description={
+                missingOnlyTicket
+                  ? 'Visitantes e taxa de conversão já estão sincronizados com o GA4, mas falta receber a receita e o ticket médio (R$) do GA4 Ecommerce ou CRM. Valores de baseline nunca são digitados manualmente.'
+                  : 'Visitantes mensais, taxa de conversão base e ticket médio (R$) vêm diretamente das integrações de Google Analytics 4 e GA4 Ecommerce. Nenhum número é digitado manualmente.'
+              }
+              integrationLabel={missingOnlyTicket ? 'GA4 Ecommerce / CRM' : 'Google Analytics 4'}
+              signals={
+                missingOnlyTicket
+                  ? ['Ticket médio (R$)', 'Receita por transação', 'Eventos purchase / CRM']
+                  : [
+                      'Visitantes mensais',
+                      'Conversão base (%)',
+                      'Ticket médio (R$) via GA4 Ecommerce',
+                    ]
+              }
+              onConnect={onOpenIntegrations}
+            />
+          </div>
+        ) : (
+          <div className="tr-sim-grid">
+            <div className="tr-sim-controls">
+              <div
+                className="tr-int-readonly-grid is-cols-3 tr-sim-readonly-row"
+                role="region"
+                aria-label="Baseline de receita (somente leitura)"
+              >
+                <div className="tr-int-readonly-cell">
+                  <span className="tr-int-readonly-label">Visitantes mensais</span>
+                  <strong className="tr-int-readonly-value">
+                    {simVisitors.toLocaleString('pt-BR')}
+                  </strong>
+                  <span className="tr-int-readonly-sub">Somente leitura</span>
+                </div>
+
+                <div className="tr-int-readonly-cell">
+                  <span className="tr-int-readonly-label">Conversão base</span>
+                  <strong className="tr-int-readonly-value">
+                    {simBaseRate.toFixed(2).replace('.', ',')}%
+                  </strong>
+                  <span className="tr-int-readonly-sub">Somente leitura</span>
+                </div>
+
+                <div className="tr-int-readonly-cell">
+                  <span className="tr-int-readonly-label">Ticket médio</span>
+                  <strong className="tr-int-readonly-value">{formatBRL(simTicket)}</strong>
+                  <span className="tr-int-readonly-sub">Somente leitura</span>
+                </div>
+              </div>
+
+              <div className="tr-field tr-sim-lift-field">
+                <label htmlFor="sim-lift" className="tr-label">
+                  Lift relativo esperado: <strong>+{simLiftPct}%</strong>
+                </label>
+                <input
+                  id="sim-lift"
+                  type="range"
+                  min={1}
+                  max={60}
+                  className="tr-range-full"
+                  value={simLiftPct}
+                  onChange={(e) => setSimLiftPct(Number(e.target.value))}
+                />
+                <span className="tr-field-hint">
+                  Ajuste apenas a hipótese de lift para testar cenários conservador, base ou otimista.
+                </span>
+              </div>
+            </div>
+
+            <div className="tr-sim-output">
+              <div className="tr-sim-highlight">
+                <span className="tr-sim-eyebrow">Receita incremental estimada / mês</span>
+                <strong className="tr-sim-big-number">
+                  +{formatBRL(simulation.incrementalMonthly)}
+                </strong>
+                <span className="tr-sim-sub">
+                  <strong>+{formatBRL(simulation.incrementalAnnual)}</strong> acumulados em 12 meses
+                </span>
+              </div>
+
+              <div className="tr-sim-bars">
+                <div className="tr-sim-bar-item">
+                  <div className="tr-sim-bar-meta">
+                    <span>Cenário atual ({simBaseRate.toFixed(2).replace('.', ',')}%)</span>
+                    <strong>{formatBRL(simulation.currentRevenue)}/mês</strong>
+                  </div>
+                  <div className="tr-bar-track">
+                    <div
+                      className="tr-bar-fill"
+                      style={{
+                        width: `${simulation.currentWidthPct}%`,
+                        background: 'var(--tr-blue)',
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="tr-sim-bar-item">
+                  <div className="tr-sim-bar-meta">
+                    <span>
+                      Projetado ({simulation.projectedRate.toFixed(2).replace('.', ',')}%) · +
+                      {Math.round(simulation.extraConversions).toLocaleString('pt-BR')} conv./mês
+                    </span>
+                    <strong className="tr-text-green">
+                      {formatBRL(simulation.projectedRevenue)}/mês
+                    </strong>
+                  </div>
+                  <div className="tr-bar-track">
+                    <div
+                      className="tr-bar-fill"
+                      style={{
+                        width: `${simulation.projectedWidthPct}%`,
+                        background: 'var(--tr-green)',
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
             </div>
           </div>
-        </div>
+        )}
       </article>
 
       {/* Evolução Histórica (Antes → Agora) */}
