@@ -3,16 +3,22 @@ import type {
   AiRecommendationResponse,
   BusinessGoal,
   Ga4ConfigSession,
+  Ga4ExistingEvent,
   Ga4ReportResult,
+  GtmExportRequest,
+  GtmExportResponse,
   PageAuditResult,
   ProjectRecord,
+  TaxonomyAuditResult,
+  TrackingEventProposal,
 } from '../types/growth';
 import { getOptionalIdToken } from './firebase';
 
 async function postJson<T>(
   url: string,
   body: unknown,
-  extraHeaders?: Record<string, string>
+  extraHeaders?: Record<string, string>,
+  signal?: AbortSignal
 ): Promise<T> {
   const token = await getOptionalIdToken();
   const headers: Record<string, string> = {
@@ -26,6 +32,7 @@ async function postJson<T>(
   const response = await fetch(url, {
     method: 'POST',
     headers,
+    signal,
     body: JSON.stringify(body),
   });
 
@@ -169,3 +176,25 @@ export async function requestAiRecommendations(
     extraHeaders
   );
 }
+
+export interface TaxonomyAuditRequestPayload {
+  existingEvents: Ga4ExistingEvent[];
+  plannedEvents: TrackingEventProposal[];
+  missingKeyGaps: string[];
+  goal: BusinessGoal;
+}
+
+export async function exportGtmContainer(
+  payload: GtmExportRequest,
+  signal?: AbortSignal
+): Promise<GtmExportResponse> {
+  return postJson<GtmExportResponse>('/api/gtm/export', payload, undefined, signal);
+}
+
+export async function auditGa4Taxonomy(
+  payload: TaxonomyAuditRequestPayload,
+  signal?: AbortSignal
+): Promise<TaxonomyAuditResult> {
+  return postJson<TaxonomyAuditResult>('/api/ga4/taxonomy', payload, undefined, signal);
+}
+

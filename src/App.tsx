@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { DEMO_SCENARIOS, getDemoScenarioById } from './data/demoScenarios';
 import {
+  auditGa4Taxonomy,
   requestAiRecommendations,
   requestGa4Report,
   requestPageAudit,
@@ -18,6 +19,7 @@ import {
   deleteExperiment,
   deleteProject,
   deleteTrackingEvent,
+  sanitizeEventName,
   saveExperiment,
   saveProject,
   saveTrackingEvent,
@@ -26,17 +28,23 @@ import {
   updateProject,
   updateTrackingEventStatus,
 } from './lib/firestore';
-import type {
-  AiConfigSession,
-  AiRecommendationResponse,
-  ExperimentProposal,
-  Ga4ConfigSession,
-  Ga4ReportResult,
-  PageAuditResult,
-  PillarId,
-  ProjectRecord,
-  TrackingEventProposal,
-  TrackingEventStatus,
+import {
+  FUNNEL_STAGE_LABELS,
+  type AiConfigSession,
+  type AiRecommendationResponse,
+  type BusinessGoal,
+  type ExperimentProposal,
+  type FunnelStage,
+  type Ga4ConfigSession,
+  type Ga4ReportResult,
+  type PageAuditResult,
+  type PillarId,
+  type ProjectRecord,
+  type TaxonomyAuditResult,
+  type TaxonomyEventItem,
+  type TaxonomyItemStatus,
+  type TrackingEventProposal,
+  type TrackingEventStatus,
 } from './types/growth';
 import { AnalisarView, type AuditFormValues } from './components/AnalisarView';
 import { Header } from './components/Header';
@@ -57,6 +65,335 @@ const SnippetModal = lazy(() =>
 const IntegrationsDrawer = lazy(() =>
   import('./components/IntegrationsDrawer').then((m) => ({ default: m.IntegrationsDrawer }))
 );
+const GtmExportModal = lazy(() =>
+  import('./components/GtmExportModal').then((m) => ({ default: m.GtmExportModal }))
+);
+
+const TAXONOMY_EVENT_NAME_REGEX = /^[a-z][a-z0-9_]{1,39}$/;
+
+const STANDARD_GA4_EVENTS = new Set([
+  'first_visit',
+  'session_start',
+  'page_view',
+  'user_engagement',
+  'scroll',
+]);
+
+const TAXONOMY_STAGE_ORDER: FunnelStage[] = [
+  'awareness',
+  'consideration',
+  'conversion',
+  'friction',
+];
+
+const TAXONOMY_STATUS_ORDER: Record<TaxonomyItemStatus, number> = {
+  missing_in_ga4: 0,
+  matched: 1,
+  untracked_in_plan: 2,
+  standard_ga4: 3,
+};
+
+const TAXONOMY_PRIORITY_ORDER = {
+  alta: 0,
+  media: 1,
+  baixa: 2,
+} as const;
+
+const GOAL_KEY_EVENT_HINTS: Record<BusinessGoal, string> = {
+  saas_trial: 'sign_up',
+  checkout: 'purchase',
+  leads: 'generate_lead',
+  demo_booking: 'demo_booked',
+  engagement: 'article_complete',
+};
+
+function validateTaxonomyEventName(eventName: string): { valid: boolean; reason?: string } {
+  const name = eventName.trim();
+  if (!name) {
+    return { valid: false, reason: 'Nome de evento vazio.' };
+  }
+  if (TAXONOMY_EVENT_NAME_REGEX.test(name)) {
+    return { valid: true };
+  }
+
+  const reasons: string[] = [];
+  if (name.length < 2) {
+    reasons.push('Nome muito curto (mínimo de 2 caracteres).');
+  }
+  if (name.length > 40) {
+    reasons.push('Excede o limite de 40 caracteres do GA4.');
+  }
+  if (/[A-Z]/.test(name)) {
+    reasons.push('Contém letras maiúsculas; use apenas minúsculas em snake_case.');
+  }
+  if (/[\s-]/.test(name)) {
+    reasons.push('Contém espaços ou hífens; substitua por underscore (_).');
+  }
+  if (!/^[a-z]/.test(name)) {
+    reasons.push('Deve começar com uma letra minúscula (a-z).');
+  }
+  if (/[^a-zA-Z0-9_\s-]/.test(name)) {
+    reasons.push('Contém caracteres inválidos; use apenas minúsculas, números e underscore (_).');
+  }
+
+  return {
+    valid: false,
+    reason:
+      reasons.length > 0
+        ? reasons.join(' ')
+        : 'Não segue o padrão snake_case recomendado para o GA4.',
+  };
+}
+
+function inferTaxonomyStage(eventName: string): FunnelStage {
+  const lower = eventName.toLowerCase();
+  if (/(error|erro|fail|falha|abandon|friction|timeout|invalid|blocked)/.test(lower)) {
+    return 'friction';
+  }
+  if (
+    /(purchase|generate_lead|sign_up|signup|demo_booked|book_demo|submit|checkout_complete|subscribe|convert|trial_started)/.test(
+      lower
+    ) &&
+    !/start|begin|open/.test(lower)
+  ) {
+    return 'conversion';
+  }
+  if (/(page_view|scroll|view_item|landing|hero|impression|first_visit|session_start)/.test(lower)) {
+    return 'awareness';
+  }
+  return 'consideration';
+}
+
+function buildLocalTaxonomyFallback(input: {
+  existingEvents: Ga4ReportResult['existingEvents'];
+  plannedEvents: TrackingEventProposal[];
+  missingKeyGaps: string[];
+  goal: BusinessGoal;
+}): TaxonomyAuditResult {
+  const existingMap = new Map<
+    string,
+    { eventName: string; count: number; users: number; isKeyEvent: boolean }
+  >();
+  for (const raw of input.existingEvents) {
+    const eventName = raw.eventName.trim();
+    if (!eventName) continue;
+    const prev = existingMap.get(eventName);
+    if (prev) {
+      prev.count += Math.max(0, Math.round(raw.count || 0));
+      prev.users = Math.max(prev.users, Math.max(0, Math.round(raw.users || 0)));
+      prev.isKeyEvent = prev.isKeyEvent || Boolean(raw.isKeyEvent);
+    } else {
+      existingMap.set(eventName, {
+        eventName,
+        count: Math.max(0, Math.round(raw.count || 0)),
+        users: Math.max(0, Math.round(raw.users || 0)),
+        isKeyEvent: Boolean(raw.isKeyEvent),
+      });
+    }
+  }
+
+  const plannedMap = new Map<
+    string,
+    { eventName: string; funnelStage: FunnelStage; priority: 'alta' | 'media' | 'baixa' }
+  >();
+  for (const ev of input.plannedEvents) {
+    const eventName = ev.eventName.trim();
+    if (!eventName || plannedMap.has(eventName)) continue;
+    plannedMap.set(eventName, {
+      eventName,
+      funnelStage: ev.funnelStage,
+      priority: ev.priority,
+    });
+  }
+  for (const rawGap of input.missingKeyGaps) {
+    const gapName = rawGap.trim();
+    if (!gapName || plannedMap.has(gapName)) continue;
+    plannedMap.set(gapName, {
+      eventName: gapName,
+      funnelStage: inferTaxonomyStage(gapName),
+      priority: 'alta',
+    });
+  }
+
+  const namingIssues: { eventName: string; reason: string }[] = [];
+  const namingCache = new Map<string, { valid: boolean; reason?: string }>();
+  for (const existing of existingMap.values()) {
+    const check = validateTaxonomyEventName(existing.eventName);
+    namingCache.set(existing.eventName, check);
+    if (!check.valid && check.reason) {
+      namingIssues.push({ eventName: existing.eventName, reason: check.reason });
+    }
+  }
+
+  const items: TaxonomyEventItem[] = [];
+  let matchedCount = 0;
+  let missingInGa4Count = 0;
+
+  for (const planned of plannedMap.values()) {
+    const existing = existingMap.get(planned.eventName);
+    const ga4Count = existing ? existing.count : 0;
+    const ga4Users = existing ? existing.users : 0;
+    const isKeyEvent = existing ? existing.isKeyEvent : false;
+    const isMatched = Boolean(existing && ga4Count > 0);
+    if (isMatched) matchedCount += 1;
+    else missingInGa4Count += 1;
+
+    const nameCheck = namingCache.get(planned.eventName) ?? validateTaxonomyEventName(planned.eventName);
+    items.push({
+      eventName: planned.eventName,
+      status: isMatched ? 'matched' : 'missing_in_ga4',
+      funnelStage: planned.funnelStage,
+      priority: planned.priority,
+      ga4Count,
+      ga4Users,
+      isKeyEvent,
+      namingValid: nameCheck.valid,
+      ...(nameCheck.valid || !nameCheck.reason ? {} : { namingIssue: nameCheck.reason }),
+    });
+  }
+
+  let undocumentedActiveCount = 0;
+  for (const existing of existingMap.values()) {
+    if (plannedMap.has(existing.eventName)) continue;
+    const status: TaxonomyItemStatus = STANDARD_GA4_EVENTS.has(existing.eventName)
+      ? 'standard_ga4'
+      : 'untracked_in_plan';
+    if (status === 'untracked_in_plan' && existing.count > 0) {
+      undocumentedActiveCount += 1;
+    }
+    const nameCheck = namingCache.get(existing.eventName) ?? validateTaxonomyEventName(existing.eventName);
+    items.push({
+      eventName: existing.eventName,
+      status,
+      ga4Count: existing.count,
+      ga4Users: existing.users,
+      isKeyEvent: existing.isKeyEvent,
+      namingValid: nameCheck.valid,
+      ...(nameCheck.valid || !nameCheck.reason ? {} : { namingIssue: nameCheck.reason }),
+    });
+  }
+
+  items.sort((a, b) => {
+    const statusDiff = TAXONOMY_STATUS_ORDER[a.status] - TAXONOMY_STATUS_ORDER[b.status];
+    if (statusDiff !== 0) return statusDiff;
+    if (a.status === 'missing_in_ga4') {
+      const pA = a.priority ? TAXONOMY_PRIORITY_ORDER[a.priority] : 9;
+      const pB = b.priority ? TAXONOMY_PRIORITY_ORDER[b.priority] : 9;
+      if (pA !== pB) return pA - pB;
+    }
+    return a.eventName.localeCompare(b.eventName);
+  });
+
+  const stageBreakdown = TAXONOMY_STAGE_ORDER.map((stage) => {
+    let plannedCount = 0;
+    let activeCount = 0;
+    for (const item of items) {
+      if (item.funnelStage !== stage) continue;
+      if (item.status === 'matched' || item.status === 'missing_in_ga4') {
+        plannedCount += 1;
+        if (item.status === 'matched') activeCount += 1;
+      }
+    }
+    return {
+      stage,
+      label: FUNNEL_STAGE_LABELS[stage],
+      plannedCount,
+      activeCount,
+      coveragePct: plannedCount > 0 ? Math.round((activeCount / plannedCount) * 100) : 0,
+    };
+  });
+
+  const plannedTotal = plannedMap.size;
+  const existingTotal = existingMap.size;
+  const namingHygienePct =
+    existingTotal > 0
+      ? Math.round(((existingTotal - namingIssues.length) / existingTotal) * 100)
+      : 0;
+  const planCoverageRatio = plannedTotal > 0 ? matchedCount / plannedTotal : 0;
+  const coveredStages = stageBreakdown.filter((s) => s.activeCount > 0).length;
+  const stageCoverageRatio = coveredStages / TAXONOMY_STAGE_ORDER.length;
+  const hasActiveKeyEvent = Array.from(existingMap.values()).some(
+    (ev) => ev.isKeyEvent && ev.count > 0
+  );
+
+  const maturityScore = Math.max(
+    0,
+    Math.min(
+      100,
+      Math.round(
+        planCoverageRatio * 45 +
+          stageCoverageRatio * 30 +
+          (namingHygienePct / 100) * 15 +
+          (hasActiveKeyEvent ? 10 : 0)
+      )
+    )
+  );
+  const maturityTier: TaxonomyAuditResult['maturityTier'] =
+    maturityScore < 40
+      ? 'Inicial'
+      : maturityScore < 65
+        ? 'Em Estruturação'
+        : maturityScore < 85
+          ? 'Avançado'
+          : 'Orientado a Dados';
+
+  const recommendations: string[] = [];
+  if (missingInGa4Count > 0) {
+    const topMissing = items
+      .filter((i) => i.status === 'missing_in_ga4')
+      .slice(0, 3)
+      .map((i) => i.eventName)
+      .join(', ');
+    recommendations.push(
+      `Instrumente os ${missingInGa4Count} evento(s) planejado(s) sem disparo no GA4 (priorize: ${topMissing}) exportando o contêiner JSON para o GTM.`
+    );
+  }
+  if (namingIssues.length > 0) {
+    const sampleBad = namingIssues
+      .slice(0, 2)
+      .map((i) => i.eventName)
+      .join(', ');
+    recommendations.push(
+      `Padronize ${namingIssues.length} evento(s) fora do formato snake_case (${sampleBad}) para evitar fragmentação nos relatórios do GA4.`
+    );
+  }
+  if (!hasActiveKeyEvent) {
+    const hint = GOAL_KEY_EVENT_HINTS[input.goal] || 'o evento principal de conversão';
+    recommendations.push(
+      `Marque ao menos um evento ativo (ex.: ${hint}) como Evento-chave no GA4 para destravar atribuição, funis e cálculo de retorno.`
+    );
+  }
+  const blindStages = stageBreakdown.filter((s) => s.activeCount === 0).map((s) => s.label);
+  if (blindStages.length > 0) {
+    recommendations.push(
+      `Feche os pontos cegos nas etapas sem coleta ativa: ${blindStages.join(', ')}. Isso revela onde o usuário abandona antes de priorizar hipóteses.`
+    );
+  }
+  if (undocumentedActiveCount > 0) {
+    recommendations.push(
+      `Documente ou desative os ${undocumentedActiveCount} evento(s) customizado(s) ativo(s) fora do plano para manter governança entre produto e análise.`
+    );
+  }
+  if (recommendations.length === 0) {
+    recommendations.push(
+      'Taxonomia bem estruturada: mantenha revisões mensais e acompanhe quedas bruscas de volume nos eventos-chave.'
+    );
+  }
+
+  return {
+    maturityScore,
+    maturityTier,
+    plannedTotal,
+    matchedCount,
+    missingInGa4Count,
+    undocumentedActiveCount,
+    namingHygienePct,
+    namingIssues,
+    stageBreakdown,
+    items,
+    recommendations: recommendations.slice(0, 3),
+  };
+}
 
 function normalizeExperimentMetrics(exp: ExperimentProposal): ExperimentProposal {
   const impact = Math.round(Math.min(10, Math.max(1, Number.isFinite(exp.impact) ? exp.impact : 5)));
@@ -206,6 +543,8 @@ export function App() {
   const [activePillar, setActivePillar] = useState<PillarId>('analisar');
   const [snippetEvent, setSnippetEvent] = useState<TrackingEventProposal | null>(null);
   const [integrationsOpen, setIntegrationsOpen] = useState(false);
+  const [gtmModalOpen, setGtmModalOpen] = useState(false);
+  const [gtmModalMounted, setGtmModalMounted] = useState(false);
 
   // Autenticação e estado de preview embutido
   const [user, setUser] = useState<User | null>(null);
@@ -353,6 +692,96 @@ export function App() {
 
   const hasLiveGa4 = Boolean(ga4Config.propertyId.trim() && ga4Config.accessToken.trim());
   const hasLiveAi = Boolean(aiConfig.provider !== 'local' && aiConfig.apiKey.trim());
+
+  const localTaxonomy = useMemo(
+    () =>
+      buildLocalTaxonomyFallback({
+        existingEvents: activeGa4.existingEvents,
+        plannedEvents: activeEvents,
+        missingKeyGaps: activeGa4.missingKeyGaps,
+        goal: activeProject.goal,
+      }),
+    [activeGa4, activeEvents, activeProject.goal]
+  );
+
+  const [taxonomyResult, setTaxonomyResult] = useState<TaxonomyAuditResult>(localTaxonomy);
+
+  useEffect(() => {
+    setTaxonomyResult(localTaxonomy);
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await auditGa4Taxonomy(
+          {
+            existingEvents: activeGa4.existingEvents,
+            plannedEvents: activeEvents,
+            missingKeyGaps: activeGa4.missingKeyGaps,
+            goal: activeProject.goal,
+          },
+          controller.signal
+        );
+        if (
+          !controller.signal.aborted &&
+          result &&
+          typeof result.maturityScore === 'number' &&
+          Array.isArray(result.items) &&
+          Array.isArray(result.stageBreakdown)
+        ) {
+          setTaxonomyResult(result);
+        }
+      } catch {
+        // Fallback local já aplicado instantaneamente
+      }
+    }, 150);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [localTaxonomy, activeGa4, activeEvents, activeProject.goal]);
+
+  const openGtmExport = useCallback(() => {
+    setGtmModalMounted(true);
+    setGtmModalOpen(true);
+  }, []);
+
+  const handleImportUndocumentedEvent = useCallback(
+    (eventName: string) => {
+      const cleanName = sanitizeEventName(eventName);
+      const alreadyExists = activeEvents.some(
+        (ev) => ev.eventName === cleanName || ev.eventName === eventName.trim()
+      );
+      if (alreadyExists) {
+        notify(`O evento '${cleanName}' já está documentado no plano.`, 'info');
+        return;
+      }
+
+      const importedEvent: TrackingEventProposal = {
+        id: `imported-ev-${Date.now()}`,
+        projectId: activeProject.id,
+        eventName: cleanName,
+        funnelStage: 'consideration',
+        priority: 'media',
+        trigger:
+          cleanName !== eventName.trim()
+            ? `Disparo detectado no GA4 (origem: ${eventName.trim()})`
+            : 'Disparo já ativo detectado no GA4',
+        rationale:
+          'Evento ativo identificado na auditoria de taxonomia e incorporado ao plano para governança e exportação.',
+        parameters: [],
+        parametersJson: '[]',
+        status: 'approved',
+        persisted: false,
+      };
+
+      setDraftEventsByProject((prev) => ({
+        ...prev,
+        [activeProject.id]: [importedEvent, ...(prev[activeProject.id] ?? [])],
+      }));
+      notify(`Evento '${cleanName}' documentado no plano!`, 'success');
+    },
+    [activeEvents, activeProject.id, notify]
+  );
 
   const handleSignIn = useCallback(async () => {
     setAuthBusy(true);
@@ -1060,6 +1489,7 @@ export function App() {
             isRefreshingGa4={isRefreshingGa4}
             isSavingProject={isSavingProject}
             hasLiveGa4={hasLiveGa4}
+            taxonomy={taxonomyResult}
             onSelectProject={handleSelectProject}
             onRunAudit={handleRunAudit}
             onSaveProject={handleSaveProject}
@@ -1067,6 +1497,8 @@ export function App() {
             onRefreshGa4={handleRefreshGa4}
             onGoToHipotetizar={() => setActivePillar('hipotetizar')}
             onOpenIntegrations={() => setIntegrationsOpen(true)}
+            onOpenGtmExport={openGtmExport}
+            onImportUndocumentedEvent={handleImportUndocumentedEvent}
           />
         ) : null}
 
@@ -1088,6 +1520,7 @@ export function App() {
               busyExperimentId={busyExperimentId}
               onGenerateAi={handleGenerateAi}
               onOpenSnippet={(ev) => setSnippetEvent(ev)}
+              onOpenGtmExport={openGtmExport}
               onSaveEvent={handleSaveEvent}
               onChangeEventStatus={handleChangeEventStatus}
               onDeleteEvent={handleDeleteEvent}
@@ -1142,6 +1575,7 @@ export function App() {
                 setActiveExperimentId(expId);
                 setActivePillar('experimentar');
               }}
+              onOpenGtmExport={openGtmExport}
               onNotify={notify}
             />
           </Suspense>
@@ -1195,6 +1629,20 @@ export function App() {
               notify('Configuração de inteligência atualizada nesta sessão.', 'success');
             }}
             onTestGa4={testGa4Connection}
+          />
+        </Suspense>
+      ) : null}
+
+      {gtmModalMounted ? (
+        <Suspense fallback={null}>
+          <GtmExportModal
+            isOpen={gtmModalOpen}
+            onClose={() => setGtmModalOpen(false)}
+            projectName={activeProject.name}
+            events={activeEvents}
+            onExported={(filename, count) =>
+              notify(`Container GTM exportado (${count} tags): ${filename}`, 'success')
+            }
           />
         </Suspense>
       ) : null}

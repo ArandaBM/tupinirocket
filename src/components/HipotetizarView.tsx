@@ -14,6 +14,7 @@ import {
   IconAlert,
   IconArrowRight,
   IconCode,
+  IconDownload,
   IconHipotetizar,
   IconPlus,
   IconSave,
@@ -36,6 +37,7 @@ export interface HipotetizarViewProps {
   busyExperimentId: string | null;
   onGenerateAi: () => Promise<void>;
   onOpenSnippet: (event: TrackingEventProposal) => void;
+  onOpenGtmExport?: () => void;
   onSaveEvent: (event: TrackingEventProposal, nextStatus?: TrackingEventStatus) => Promise<void>;
   onChangeEventStatus: (event: TrackingEventProposal, status: TrackingEventStatus) => Promise<void>;
   onDeleteEvent: (event: TrackingEventProposal) => Promise<void>;
@@ -89,6 +91,7 @@ export function HipotetizarView({
   busyExperimentId,
   onGenerateAi,
   onOpenSnippet,
+  onOpenGtmExport,
   onSaveEvent,
   onChangeEventStatus,
   onDeleteEvent,
@@ -273,6 +276,16 @@ export function HipotetizarView({
                 </button>
               ))}
             </div>
+            {onOpenGtmExport ? (
+              <button
+                type="button"
+                className="tr-btn tr-btn-ghost"
+                onClick={onOpenGtmExport}
+              >
+                <IconDownload size={16} />
+                Container GTM (.json)
+              </button>
+            ) : null}
             <button
               type="button"
               className="tr-btn tr-btn-ghost"

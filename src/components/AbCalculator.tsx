@@ -3,6 +3,9 @@ import type {
   AbSampleSizeResult,
   AbSignificanceResult,
   MdeSensitivityRow,
+  PosteriorCurve,
+  PosteriorCurvePoint,
+  SrmCheckResult,
 } from '../types/growth';
 
 export interface AbCalculatorProps {
@@ -177,12 +180,323 @@ function computeLocalSampleSize(params: {
   };
 }
 
+const BAYESIAN_SAMPLES = 4000;
+const BAYESIAN_FIXED_SEED = 0x54524b54; // "TRKT" — seed determinístico
+const POSTERIOR_POINTS = 48;
+
+function roundValue(value: number, decimals = 2): number {
+  if (!Number.isFinite(value)) return 0;
+  const factor = 10 ** decimals;
+  return Math.round((value + Number.EPSILON) * factor) / factor;
+}
+
+/** PRNG determinístico Mulberry32 (alinhado ao motor estatístico). */
+function createMulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function createStandardNormalSampler(rng: () => number): () => number {
+  let spare: number | null = null;
+  return () => {
+    if (spare !== null) {
+      const value = spare;
+      spare = null;
+      return value;
+    }
+    let u1 = rng();
+    while (u1 <= Number.EPSILON) {
+      u1 = rng();
+    }
+    const u2 = rng();
+    const mag = Math.sqrt(-2 * Math.log(u1));
+    spare = mag * Math.sin(2 * Math.PI * u2);
+    return mag * Math.cos(2 * Math.PI * u2);
+  };
+}
+
+function sampleGamma(
+  shape: number,
+  rng: () => number,
+  nextNormal: () => number
+): number {
+  if (shape <= 0) return 0;
+  if (shape < 1) {
+    let u = rng();
+    while (u <= Number.EPSILON) {
+      u = rng();
+    }
+    return sampleGamma(shape + 1, rng, nextNormal) * u ** (1 / shape);
+  }
+
+  const d = shape - 1 / 3;
+  const c = 1 / Math.sqrt(9 * d);
+
+  for (let i = 0; i < 1000; i += 1) {
+    let x = 0;
+    let v = 0;
+    do {
+      x = nextNormal();
+      v = 1 + c * x;
+    } while (v <= 0);
+
+    v = v * v * v;
+    let u = rng();
+    while (u <= Number.EPSILON) {
+      u = rng();
+    }
+
+    if (u < 1 - 0.0331 * (x * x) * (x * x)) {
+      return d * v;
+    }
+    if (Math.log(u) < 0.5 * x * x + d * (1 - v + Math.log(v))) {
+      return d * v;
+    }
+  }
+  return d;
+}
+
+function sampleBeta(
+  alpha: number,
+  beta: number,
+  rng: () => number,
+  nextNormal: () => number
+): number {
+  const x = sampleGamma(alpha, rng, nextNormal);
+  const y = sampleGamma(beta, rng, nextNormal);
+  const total = x + y;
+  return total > 0 ? x / total : 0.5;
+}
+
+/** Aproximação de Lanczos para ln(Gamma(z)). */
+function logGamma(z: number): number {
+  const g = 7;
+  const p = [
+    0.99999999999980993,
+    676.5203681218851,
+    -1259.1392167224028,
+    771.32342877765313,
+    -176.61502916214059,
+    12.507343278686905,
+    -0.13857109526572012,
+    9.9843695780195716e-6,
+    1.5056327351493116e-7,
+  ];
+  if (z < 0.5) {
+    return (
+      Math.log(Math.PI) - Math.log(Math.sin(Math.PI * z)) - logGamma(1 - z)
+    );
+  }
+  const x = z - 1;
+  let acc = p[0];
+  for (let i = 1; i < g + 2; i += 1) {
+    acc += p[i] / (x + i);
+  }
+  const t = x + g + 0.5;
+  return (
+    0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(acc)
+  );
+}
+
+function betaPdf(p: number, alpha: number, beta: number): number {
+  const safeP = Math.min(0.999999, Math.max(0.000001, p));
+  const logNorm = logGamma(alpha) + logGamma(beta) - logGamma(alpha + beta);
+  const logDensity =
+    (alpha - 1) * Math.log(safeP) +
+    (beta - 1) * Math.log(1 - safeP) -
+    logNorm;
+  return Math.exp(Math.min(50, Math.max(-700, logDensity)));
+}
+
+function computePosteriorCurve(
+  alphaA: number,
+  betaA: number,
+  alphaB: number,
+  betaB: number
+): PosteriorCurve {
+  const sumA = alphaA + betaA;
+  const sumB = alphaB + betaB;
+  const muA = alphaA / sumA;
+  const muB = alphaB / sumB;
+  const sdA = Math.sqrt((alphaA * betaA) / (sumA * sumA * (sumA + 1)));
+  const sdB = Math.sqrt((alphaB * betaB) / (sumB * sumB * (sumB + 1)));
+
+  let minRate = Math.max(0.0001, Math.min(muA - 3.6 * sdA, muB - 3.6 * sdB));
+  let maxRate = Math.min(0.9999, Math.max(muA + 3.6 * sdA, muB + 3.6 * sdB));
+
+  if (maxRate - minRate < 0.004) {
+    const center = (muA + muB) / 2;
+    minRate = Math.max(0.0001, center - 0.002);
+    maxRate = Math.min(0.9999, center + 0.002);
+  }
+
+  const points: PosteriorCurvePoint[] = [];
+  for (let i = 0; i < POSTERIOR_POINTS; i += 1) {
+    const rate = minRate + (i / (POSTERIOR_POINTS - 1)) * (maxRate - minRate);
+    points.push({
+      ratePct: roundValue(rate * 100, 3),
+      controlDensity: roundValue(betaPdf(rate, alphaA, betaA), 4),
+      variantDensity: roundValue(betaPdf(rate, alphaB, betaB), 4),
+    });
+  }
+
+  return {
+    minRatePct: roundValue(minRate * 100, 2),
+    maxRatePct: roundValue(maxRate * 100, 2),
+    controlMeanPct: roundValue(muA * 100, 2),
+    variantMeanPct: roundValue(muB * 100, 2),
+    points,
+  };
+}
+
+function computeSrmCheck(
+  nA: number,
+  nB: number,
+  expectedSplitControlPct: number
+): SrmCheckResult {
+  const safeExpectedCtrl = Math.min(95, Math.max(5, expectedSplitControlPct));
+  const total = nA + nB;
+  const expectedCtrlRatio = safeExpectedCtrl / 100;
+  const expectedVarRatio = 1 - expectedCtrlRatio;
+
+  const observedControlPct =
+    total > 0 ? roundValue((nA / total) * 100, 2) : safeExpectedCtrl;
+  const observedVariantPct =
+    total > 0 ? roundValue((nB / total) * 100, 2) : 100 - safeExpectedCtrl;
+
+  if (total < 30) {
+    return {
+      expectedControlPct: safeExpectedCtrl,
+      observedControlPct,
+      observedVariantPct,
+      chiSquare: 0,
+      pValue: 1,
+      detected: false,
+      severity: 'ok',
+      label: 'Amostra inicial para checagem de SRM',
+      message:
+        'Acumule pelo menos 30 visitantes combinados para avaliar desvios na divisão de tráfego.',
+    };
+  }
+
+  const expectedA = total * expectedCtrlRatio;
+  const expectedB = total * expectedVarRatio;
+  const chiSquare =
+    expectedA > 0 && expectedB > 0
+      ? ((nA - expectedA) ** 2) / expectedA +
+        ((nB - expectedB) ** 2) / expectedB
+      : 0;
+  const pValue = Math.min(
+    1,
+    Math.max(0, 2 * (1 - normCdf(Math.sqrt(Math.max(0, chiSquare)))))
+  );
+
+  if (pValue < 0.001) {
+    return {
+      expectedControlPct: safeExpectedCtrl,
+      observedControlPct,
+      observedVariantPct,
+      chiSquare: roundValue(chiSquare, 3),
+      pValue: roundValue(pValue, 5),
+      detected: true,
+      severity: 'critical',
+      label: 'Alerta crítico de SRM detectado',
+      message:
+        'A divisão real de visitantes diverge fortemente do esperado. Revise o roteamento e a instrumentação antes de confiar no resultado.',
+    };
+  }
+
+  if (pValue < 0.01) {
+    return {
+      expectedControlPct: safeExpectedCtrl,
+      observedControlPct,
+      observedVariantPct,
+      chiSquare: roundValue(chiSquare, 3),
+      pValue: roundValue(pValue, 5),
+      detected: true,
+      severity: 'warning',
+      label: 'Desequilíbrio moderado de tráfego (SRM)',
+      message:
+        'Há indício de desvio na alocação entre Controle A e Variante B. Monitore a distribuição antes de encerrar o teste.',
+    };
+  }
+
+  return {
+    expectedControlPct: safeExpectedCtrl,
+    observedControlPct,
+    observedVariantPct,
+    chiSquare: roundValue(chiSquare, 3),
+    pValue: roundValue(pValue, 5),
+    detected: false,
+    severity: 'ok',
+    label: 'Divisão de tráfego saudável (sem SRM)',
+    message:
+      'O volume observado entre Controle A e Variante B está dentro da variação estatística esperada.',
+  };
+}
+
+function computeBayesianAnalysis(
+  cA: number,
+  nA: number,
+  cB: number,
+  nB: number
+): {
+  bayesianProbBBeatsA: number;
+  expectedLossVariantPct: number;
+  expectedLossControlPct: number;
+  posteriorCurve: PosteriorCurve;
+} {
+  const alphaA = cA + 1;
+  const betaA = Math.max(0, nA - cA) + 1;
+  const alphaB = cB + 1;
+  const betaB = Math.max(0, nB - cB) + 1;
+
+  const rng = createMulberry32(BAYESIAN_FIXED_SEED);
+  const nextNormal = createStandardNormalSampler(rng);
+
+  let bWins = 0;
+  let lossVariantSum = 0;
+  let lossControlSum = 0;
+
+  for (let i = 0; i < BAYESIAN_SAMPLES; i += 1) {
+    const drawA = sampleBeta(alphaA, betaA, rng, nextNormal);
+    const drawB = sampleBeta(alphaB, betaB, rng, nextNormal);
+    if (drawB > drawA) {
+      bWins += 1;
+    }
+    if (drawA > drawB) {
+      lossVariantSum += drawA - drawB;
+    } else if (drawB > drawA) {
+      lossControlSum += drawB - drawA;
+    }
+  }
+
+  return {
+    bayesianProbBBeatsA: roundValue((bWins / BAYESIAN_SAMPLES) * 100, 1),
+    expectedLossVariantPct: roundValue(
+      (lossVariantSum / BAYESIAN_SAMPLES) * 100,
+      3
+    ),
+    expectedLossControlPct: roundValue(
+      (lossControlSum / BAYESIAN_SAMPLES) * 100,
+      3
+    ),
+    posteriorCurve: computePosteriorCurve(alphaA, betaA, alphaB, betaB),
+  };
+}
+
 function computeLocalSignificance(params: {
   controlVisitors: number;
   controlConversions: number;
   variantVisitors: number;
   variantConversions: number;
   confidenceLevelPct: number;
+  expectedSplitControlPct: number;
 }): AbSignificanceResult {
   const nA = Math.max(0, Math.round(params.controlVisitors || 0));
   const nB = Math.max(0, Math.round(params.variantVisitors || 0));
@@ -196,6 +510,9 @@ function computeLocalSignificance(params: {
   const absoluteLiftPct = Number(((pB - pA) * 100).toFixed(2));
   const relativeLiftPct =
     pA > 0 ? Number((((pB - pA) / pA) * 100).toFixed(2)) : 0;
+
+  const srm = computeSrmCheck(nA, nB, params.expectedSplitControlPct);
+  const bayesian = computeBayesianAnalysis(cA, nA, cB, nB);
 
   const alpha = 1 - params.confidenceLevelPct / 100;
   const zCrit = normInv(1 - alpha / 2);
@@ -212,7 +529,11 @@ function computeLocalSignificance(params: {
       confidenceLevelPct: params.confidenceLevelPct,
       ciLowPct: 0,
       ciHighPct: 0,
-      bayesianProbBBeatsA: 50,
+      bayesianProbBBeatsA: bayesian.bayesianProbBBeatsA,
+      expectedLossVariantPct: bayesian.expectedLossVariantPct,
+      expectedLossControlPct: bayesian.expectedLossControlPct,
+      srm,
+      posteriorCurve: bayesian.posteriorCurve,
       isSignificant: false,
       verdict: 'needs_data',
       verdictLabel: 'Coletar mais dados',
@@ -232,14 +553,6 @@ function computeLocalSignificance(params: {
   const diff = pB - pA;
   const ciLowPct = Number(((diff - zCrit * unpooledSe) * 100).toFixed(2));
   const ciHighPct = Number(((diff + zCrit * unpooledSe) * 100).toFixed(2));
-
-  // Bayesian Beta(c+1, n-c+1) normal approximation
-  const muA = (cA + 1) / (nA + 2);
-  const varA = ((cA + 1) * (nA - cA + 1)) / (Math.pow(nA + 2, 2) * (nA + 3));
-  const muB = (cB + 1) / (nB + 2);
-  const varB = ((cB + 1) * (nB - cB + 1)) / (Math.pow(nB + 2, 2) * (nB + 3));
-  const bayesZ = (muB - muA) / Math.sqrt(Math.max(1e-12, varA + varB));
-  const bayesianProbBBeatsA = Number((normCdf(bayesZ) * 100).toFixed(1));
 
   const isSignificant = pValue < alpha;
   let verdict: AbSignificanceResult['verdict'] = 'inconclusive';
@@ -267,7 +580,11 @@ function computeLocalSignificance(params: {
     confidenceLevelPct: params.confidenceLevelPct,
     ciLowPct,
     ciHighPct,
-    bayesianProbBBeatsA,
+    bayesianProbBBeatsA: bayesian.bayesianProbBBeatsA,
+    expectedLossVariantPct: bayesian.expectedLossVariantPct,
+    expectedLossControlPct: bayesian.expectedLossControlPct,
+    srm,
+    posteriorCurve: bayesian.posteriorCurve,
     isSignificant,
     verdict,
     verdictLabel,
@@ -334,6 +651,8 @@ export function AbCalculator({
     Math.max(0, initialVariantConversions)
   );
   const [resultsConfidencePct, setResultsConfidencePct] = useState<number>(95);
+  const [expectedSplitControlPct, setExpectedSplitControlPct] =
+    useState<number>(50);
 
   // Sync external initial props when project/experiment selection updates
   useEffect(() => {
@@ -404,6 +723,7 @@ export function AbCalculator({
         variantVisitors,
         variantConversions,
         confidenceLevelPct: resultsConfidencePct,
+        expectedSplitControlPct,
       }),
     [
       controlVisitors,
@@ -411,6 +731,7 @@ export function AbCalculator({
       variantVisitors,
       variantConversions,
       resultsConfidencePct,
+      expectedSplitControlPct,
     ]
   );
 
@@ -495,6 +816,8 @@ export function AbCalculator({
             variantVisitors,
             variantConversions,
             confidenceLevelPct: resultsConfidencePct,
+            confidenceLevel: resultsConfidencePct,
+            expectedSplitControlPct,
           }),
         });
         if (!res.ok) return;
@@ -506,7 +829,21 @@ export function AbCalculator({
           typeof candidate.verdict === 'string' &&
           typeof candidate.bayesianProbBBeatsA === 'number'
         ) {
-          setSignificanceResult(candidate as AbSignificanceResult);
+          const typedCandidate = candidate as AbSignificanceResult;
+          setSignificanceResult({
+            ...localSignificanceResult,
+            ...typedCandidate,
+            expectedLossVariantPct:
+              typedCandidate.expectedLossVariantPct ??
+              localSignificanceResult.expectedLossVariantPct,
+            expectedLossControlPct:
+              typedCandidate.expectedLossControlPct ??
+              localSignificanceResult.expectedLossControlPct,
+            srm: typedCandidate.srm ?? localSignificanceResult.srm,
+            posteriorCurve:
+              typedCandidate.posteriorCurve ??
+              localSignificanceResult.posteriorCurve,
+          });
         }
       } catch {
         // Fallback silencioso já aplicado em localSignificanceResult
@@ -528,6 +865,7 @@ export function AbCalculator({
     variantVisitors,
     variantConversions,
     resultsConfidencePct,
+    expectedSplitControlPct,
   ]);
 
   const sampleTabRef = useRef<HTMLButtonElement>(null);
@@ -636,6 +974,105 @@ export function AbCalculator({
   const controlConversionOverflow = controlConversions > controlVisitors;
   const variantConversionOverflow = variantConversions > variantVisitors;
 
+  // Chart geometry for Beta posterior distributions (Controle A vs Variante B)
+  const posteriorModel = useMemo(() => {
+    const curve =
+      significanceResult.posteriorCurve ??
+      localSignificanceResult.posteriorCurve;
+    if (!curve || curve.points.length === 0) {
+      return null;
+    }
+
+    const width = 640;
+    const height = 240;
+    const padLeft = 24;
+    const padRight = 24;
+    const padTop = 34;
+    const padBottom = 42;
+    const plotW = width - padLeft - padRight;
+    const plotH = height - padTop - padBottom;
+
+    const minX = curve.minRatePct;
+    const maxX = Math.max(minX + 0.1, curve.maxRatePct);
+    const maxDensity = Math.max(
+      1e-6,
+      ...curve.points.map((pt) => Math.max(pt.controlDensity, pt.variantDensity))
+    );
+    const yMax = maxDensity * 1.12;
+
+    const toX = (ratePct: number) =>
+      padLeft + ((ratePct - minX) / (maxX - minX)) * plotW;
+    const toY = (density: number) =>
+      padTop + plotH - (density / yMax) * plotH;
+
+    const controlCoords = curve.points.map((pt) => ({
+      x: toX(pt.ratePct),
+      y: toY(pt.controlDensity),
+    }));
+    const variantCoords = curve.points.map((pt) => ({
+      x: toX(pt.ratePct),
+      y: toY(pt.variantDensity),
+    }));
+
+    const buildLine = (coords: Array<{ x: number; y: number }>) =>
+      coords
+        .map((c, idx) => `${idx === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
+        .join(' ');
+    const buildArea = (
+      line: string,
+      coords: Array<{ x: number; y: number }>
+    ) =>
+      `${line} L ${coords[coords.length - 1].x.toFixed(1)} ${(
+        padTop + plotH
+      ).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(padTop + plotH).toFixed(1)} Z`;
+
+    const controlLine = buildLine(controlCoords);
+    const variantLine = buildLine(variantCoords);
+    const controlArea = buildArea(controlLine, controlCoords);
+    const variantArea = buildArea(variantLine, variantCoords);
+
+    const meanAX = Math.min(
+      padLeft + plotW,
+      Math.max(padLeft, toX(curve.controlMeanPct))
+    );
+    const meanBX = Math.min(
+      padLeft + plotW,
+      Math.max(padLeft, toX(curve.variantMeanPct))
+    );
+    const meansClose = Math.abs(meanAX - meanBX) < 62;
+
+    const decimals = maxX - minX < 3 ? 2 : 1;
+    const xTicks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => {
+      const value = minX + ratio * (maxX - minX);
+      return {
+        value,
+        label: `${value.toFixed(decimals).replace('.', ',')}%`,
+        x: padLeft + ratio * plotW,
+      };
+    });
+
+    return {
+      width,
+      height,
+      padLeft,
+      padRight,
+      padTop,
+      padBottom,
+      plotW,
+      plotH,
+      controlLine,
+      controlArea,
+      variantLine,
+      variantArea,
+      meanAX,
+      meanBX,
+      meansClose,
+      controlMeanPct: curve.controlMeanPct,
+      variantMeanPct: curve.variantMeanPct,
+      xTicks,
+    };
+  }, [significanceResult.posteriorCurve, localSignificanceResult.posteriorCurve]);
+
   const maxRateForBars = Math.max(
     0.5,
     significanceResult.controlRatePct,
@@ -649,6 +1086,44 @@ export function AbCalculator({
     100,
     Math.max(4, (significanceResult.variantRatePct / maxRateForBars) * 100)
   );
+
+  const renderSrmIcon = (severity: SrmCheckResult['severity']) => {
+    if (severity === 'ok') {
+      return (
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+          <polyline points="22 4 12 14.01 9 11.01" />
+        </svg>
+      );
+    }
+    return (
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+        <line x1="12" y1="9" x2="12" y2="13" />
+        <line x1="12" y1="17" x2="12.01" y2="17" />
+      </svg>
+    );
+  };
 
   const renderVerdictIcon = (verdict: AbSignificanceResult['verdict']) => {
     if (verdict === 'winner_variant') {
@@ -1186,7 +1661,67 @@ export function AbCalculator({
                 <option value={99}>99% de confiança</option>
               </select>
             </div>
+
+            <div className="tr-field tr-ab-srm-row">
+              <label className="tr-label" htmlFor={`${baseId}-res-srm`}>
+                Divisão de tráfego esperada (SRM)
+              </label>
+              <select
+                id={`${baseId}-res-srm`}
+                className="tr-select"
+                value={expectedSplitControlPct}
+                onChange={(e) =>
+                  setExpectedSplitControlPct(Number(e.target.value))
+                }
+              >
+                <option value={50}>50% / 50%</option>
+                <option value={60}>60% / 40%</option>
+                <option value={70}>70% / 30%</option>
+                <option value={80}>80% / 20%</option>
+                <option value={90}>90% / 10%</option>
+              </select>
+            </div>
           </div>
+
+          {/* Banner de Status SRM */}
+          {significanceResult.srm && (
+            <div
+              className={`tr-srm-banner tr-srm-${significanceResult.srm.severity}`}
+              role={significanceResult.srm.detected ? 'alert' : 'status'}
+              aria-live="polite"
+            >
+              <div className="tr-srm-head">
+                <div className="tr-srm-title">
+                  {renderSrmIcon(significanceResult.srm.severity)}
+                  <strong>{significanceResult.srm.label}</strong>
+                </div>
+                <div className="tr-srm-metrics">
+                  <span className="tr-srm-metric-chip">
+                    Observado:{' '}
+                    {formatPct(significanceResult.srm.observedControlPct, 1)} /{' '}
+                    {formatPct(significanceResult.srm.observedVariantPct, 1)}
+                  </span>
+                  <span className="tr-srm-metric-chip">
+                    Esperado: {significanceResult.srm.expectedControlPct}% /{' '}
+                    {100 - significanceResult.srm.expectedControlPct}%
+                  </span>
+                  <span className="tr-srm-metric-chip">
+                    χ² ={' '}
+                    {significanceResult.srm.chiSquare
+                      .toFixed(2)
+                      .replace('.', ',')}
+                  </span>
+                  <span className="tr-srm-metric-chip">
+                    p-value SRM ={' '}
+                    {formatPValue(significanceResult.srm.pValue)}
+                  </span>
+                </div>
+              </div>
+              <p className="tr-srm-message">
+                {significanceResult.srm.message}
+              </p>
+            </div>
+          )}
 
           {/* Verdict Banner */}
           <div
@@ -1282,6 +1817,232 @@ export function AbCalculator({
               <span className="tr-kpi-hint">chance de B superar A</span>
             </div>
           </div>
+
+          {/* 2 KPIs extras de Perda Esperada Bayesiana */}
+          <div
+            className="tr-ab-loss-grid"
+            aria-label="Perda esperada bayesiana para decisão de produto"
+          >
+            <div className="tr-kpi-card">
+              <span className="tr-kpi-label">Perda esperada (publicar B)</span>
+              <strong className="tr-kpi-value tr-kpi-value-sm">
+                {(significanceResult.expectedLossVariantPct ?? 0)
+                  .toFixed(3)
+                  .replace('.', ',')}{' '}
+                p.p.
+              </strong>
+              <span className="tr-kpi-hint">
+                risco médio de conversão se B for pior que A (quanto menor, mais
+                seguro publicar B)
+              </span>
+            </div>
+
+            <div className="tr-kpi-card">
+              <span className="tr-kpi-label">Perda esperada (manter A)</span>
+              <strong className="tr-kpi-value tr-kpi-value-sm">
+                {(significanceResult.expectedLossControlPct ?? 0)
+                  .toFixed(3)
+                  .replace('.', ',')}{' '}
+                p.p.
+              </strong>
+              <span className="tr-kpi-hint">
+                oportunidade perdida na taxa de conversão se B for superior e não
+                for publicada
+              </span>
+            </div>
+          </div>
+
+          {/* Gráfico SVG das Distribuições Posteriores (Beta) */}
+          {posteriorModel && (
+            <div className="tr-posterior-box">
+              <div className="tr-posterior-header">
+                <div>
+                  <h4 className="tr-posterior-title">
+                    Distribuições Posteriores (Beta) — Controle A vs Variante B
+                  </h4>
+                  <p className="tr-helper-text">
+                    Curvas de probabilidade para a taxa real de conversão de cada
+                    versão com base nos dados observados.
+                  </p>
+                </div>
+
+                <div className="tr-posterior-legend">
+                  <span className="tr-posterior-legend-item">
+                    <span
+                      className="tr-posterior-swatch-control"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      Controle A (μA ={' '}
+                      {formatPct(posteriorModel.controlMeanPct)})
+                    </span>
+                  </span>
+                  <span className="tr-posterior-legend-item">
+                    <span
+                      className="tr-posterior-swatch-variant"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      Variante B (μB ={' '}
+                      {formatPct(posteriorModel.variantMeanPct)})
+                    </span>
+                  </span>
+                </div>
+              </div>
+
+              <svg
+                className="tr-posterior-svg"
+                viewBox={`0 0 ${posteriorModel.width} ${posteriorModel.height}`}
+                width="100%"
+                role="img"
+                aria-label={`Gráfico das distribuições posteriores Beta. Média do Controle A em ${formatPct(posteriorModel.controlMeanPct)} e média da Variante B em ${formatPct(posteriorModel.variantMeanPct)}.`}
+              >
+                {/* Baseline X axis */}
+                <line
+                  x1={posteriorModel.padLeft}
+                  y1={posteriorModel.padTop + posteriorModel.plotH}
+                  x2={posteriorModel.width - posteriorModel.padRight}
+                  y2={posteriorModel.padTop + posteriorModel.plotH}
+                  stroke="var(--tr-border)"
+                  strokeWidth="1.5"
+                />
+
+                {/* Vertical grid ticks */}
+                {posteriorModel.xTicks.map((tick) => (
+                  <g key={tick.label}>
+                    <line
+                      x1={tick.x}
+                      y1={posteriorModel.padTop}
+                      x2={tick.x}
+                      y2={posteriorModel.padTop + posteriorModel.plotH}
+                      stroke="var(--tr-border)"
+                      strokeWidth="1"
+                      strokeDasharray="3 4"
+                    />
+                    <text
+                      x={tick.x}
+                      y={posteriorModel.padTop + posteriorModel.plotH + 20}
+                      textAnchor="middle"
+                      fill="var(--tr-muted)"
+                      fontSize={12}
+                      fontWeight="500"
+                    >
+                      {tick.label}
+                    </text>
+                  </g>
+                ))}
+
+                {/* Control A translucent fill & stroke */}
+                <path
+                  d={posteriorModel.controlArea}
+                  fill="var(--tr-blue)"
+                  fillOpacity="0.2"
+                />
+                <path
+                  d={posteriorModel.controlLine}
+                  fill="none"
+                  stroke="var(--tr-blue)"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+
+                {/* Variant B translucent fill & stroke */}
+                <path
+                  d={posteriorModel.variantArea}
+                  fill="var(--tr-green)"
+                  fillOpacity="0.22"
+                />
+                <path
+                  d={posteriorModel.variantLine}
+                  fill="none"
+                  stroke="var(--tr-green)"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+
+                {/* Mean vertical dashed lines μA and μB */}
+                <line
+                  x1={posteriorModel.meanAX}
+                  y1={posteriorModel.padTop}
+                  x2={posteriorModel.meanAX}
+                  y2={posteriorModel.padTop + posteriorModel.plotH}
+                  stroke="var(--tr-blue)"
+                  strokeWidth="1.8"
+                  strokeDasharray="5 4"
+                />
+                <text
+                  x={
+                    posteriorModel.meansClose
+                      ? Math.max(
+                          posteriorModel.padLeft + 18,
+                          posteriorModel.meanAX - 6
+                        )
+                      : posteriorModel.meanAX
+                  }
+                  y={posteriorModel.padTop - 10}
+                  textAnchor={
+                    posteriorModel.meansClose
+                      ? posteriorModel.meanAX <= posteriorModel.meanBX
+                        ? 'end'
+                        : 'start'
+                      : 'middle'
+                  }
+                  fill="var(--tr-blue)"
+                  fontSize={12}
+                  fontWeight="700"
+                >
+                  μA
+                </text>
+
+                <line
+                  x1={posteriorModel.meanBX}
+                  y1={posteriorModel.padTop}
+                  x2={posteriorModel.meanBX}
+                  y2={posteriorModel.padTop + posteriorModel.plotH}
+                  stroke="var(--tr-green)"
+                  strokeWidth="1.8"
+                  strokeDasharray="5 4"
+                />
+                <text
+                  x={
+                    posteriorModel.meansClose
+                      ? Math.min(
+                          posteriorModel.width - posteriorModel.padRight - 18,
+                          posteriorModel.meanBX + 6
+                        )
+                      : posteriorModel.meanBX
+                  }
+                  y={posteriorModel.padTop - 10}
+                  textAnchor={
+                    posteriorModel.meansClose
+                      ? posteriorModel.meanBX >= posteriorModel.meanAX
+                        ? 'start'
+                        : 'end'
+                      : 'middle'
+                  }
+                  fill="var(--tr-green)"
+                  fontSize={12}
+                  fontWeight="700"
+                >
+                  μB
+                </text>
+
+                {/* X-axis caption */}
+                <text
+                  x={posteriorModel.padLeft + posteriorModel.plotW / 2}
+                  y={posteriorModel.height - 4}
+                  textAnchor="middle"
+                  fill="var(--tr-muted)"
+                  fontSize={12}
+                  fontWeight="600"
+                >
+                  Taxa de conversão estimada (%)
+                </text>
+              </svg>
+            </div>
+          )}
         </div>
       )}
     </section>

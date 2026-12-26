@@ -19,9 +19,9 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Node.js-22_ESM-2D6237?style=flat-square" alt="Node.js 22 ESM" />
   <img src="https://img.shields.io/badge/React-19_+_TypeScript-1565AA?style=flat-square" alt="React 19 + TypeScript" />
-  <img src="https://img.shields.io/badge/Vite-Code_Splitting_(92.6_kB)-082137?style=flat-square" alt="Vite Code Splitting" />
+  <img src="https://img.shields.io/badge/Vite-Code_Splitting_(111.6_kB)-082137?style=flat-square" alt="Vite Code Splitting" />
   <img src="https://img.shields.io/badge/Firestore_Rules-Audit_5%2F5-2D6237?style=flat-square" alt="Firestore Rules 5/5" />
-  <img src="https://img.shields.io/badge/Testes-7%2F7_Aprovados-2D6237?style=flat-square" alt="Testes 7/7 aprovados" />
+  <img src="https://img.shields.io/badge/Testes-13%2F13_Aprovados-2D6237?style=flat-square" alt="Testes 13/13 aprovados" />
   <img src="https://img.shields.io/badge/UX-Mobile--First_390px-FFB511?style=flat-square&labelColor=082137" alt="Mobile-First 390px" />
 </p>
 
@@ -32,8 +32,8 @@
 Gestores, Product Owners (POs) e profissionais de dados frequentemente enfrentam três barreiras críticas ao otimizar páginas de conversão:
 
 1. **Silos de Dados:** métricas do Google Analytics 4, diagnósticos técnicos da página e backlog de experimentos A/B desconectados.
-2. **Instrumentação Incompleta:** dificuldade em mapear eventos customizados em `snake_case`, gatilhos e parâmetros coerentes com o objetivo real de negócio.
-3. **Baixo Rigor Estatístico:** testes encerrados cedo demais ou interpretados sem tamanho amostral adequado, intervalo de confiança ou probabilidade Bayesiana.
+2. **Instrumentação Incompleta:** dificuldade em mapear eventos customizados em `snake_case`, gatilhos, parâmetros e empacotar tudo para o Google Tag Manager.
+3. **Baixo Rigor Estatístico:** testes encerrados cedo demais, com viés de amostra (SRM) não detectado ou interpretados sem tamanho amostral, perda esperada ou distribuição posterior Bayesiana.
 
 O **TupiniRocket** unifica esse ciclo ponta a ponta com **modo sandbox pronto para demonstração** (3 cenários realistas: **PulseCRM**, **VerdeCasa** e **FalaPro**) e **conectores reais** para GA4 Data API, auditoria de URL e IA generativa.
 
@@ -51,19 +51,21 @@ flowchart LR
 
 | Pilar | O que entrega |
 | --- | --- |
-| **1. Analisar** | Auditoria real de URL (ou HTML colado), detecção de trackers (`GTM`, `gtag`, `dataLayer`, `ga4`, `meta_pixel`, `clarity`, `hotjar`), análise de CTAs/formulários/prova social, tendência diária (14d) e funil de conversão via GA4 Data API ou sandbox. |
-| **2. Hipotetizar** | Assistente de IA (**Google Gemini 2.5 Flash**, **OpenAI gpt-4o-mini** ou motor heurístico local) propondo novos eventos GA4 em `snake_case` com snippets prontos (`gtag`, `dataLayer.push` / GTM e JSON) e hipóteses priorizadas com sliders **ICE** ao vivo. |
-| **3. Experimentar** | Prévia visual comparativa (**Controle A vs. Variante B**), gestão de status/resultados e **Calculadora A/B** completa (tamanho amostral, curva interativa MDE × Duração com destaque no valor selecionado, teste Z bilateral, IC 95% e probabilidade Bayesiana `P(B > A)`). |
-| **4. Crescer** | Resumo executivo, simulador interativo de receita incremental mensal e anual, ranking ICE, biblioteca de aprendizados e exportação em 1 clique (**JSON**, **CSV** e **Relatório Executivo Markdown**). |
+| **1. Analisar** | Auditoria real de URL (ou HTML colado), detecção de trackers (`GTM`, `gtag`, `dataLayer`, `ga4`, `meta_pixel`, `clarity`, `hotjar`), funil GA4 e **Auditoria de Taxonomia GA4** (score de maturidade 0–100%, cobertura por etapa do funil, higiene `snake_case` e documentação em 1 clique de eventos fora do plano). |
+| **2. Hipotetizar** | Assistente de IA (**Google Gemini 2.5 Flash**, **OpenAI gpt-4o-mini** ou motor heurístico local) propondo novos eventos GA4 em `snake_case` com snippets (`gtag`, `dataLayer.push` / GTM e JSON), botão direto para **Container GTM (.json)** e hipóteses priorizadas com sliders **ICE** ao vivo. |
+| **3. Experimentar** | Prévia visual comparativa (**Controle A vs. Variante B**), gestão de status/resultados e **Calculadora A/B** completa: tamanho amostral, curva MDE × Duração, **detector de SRM (`χ²`)** para splits customizados (`50/50` a `90/10`), **Perda Esperada Bayesiana**, **curvas posteriores Beta (48 pontos)**, teste Z bilateral, IC 95% e `P(B > A)`. |
+| **4. Crescer** | Resumo executivo, simulador interativo de receita incremental mensal e anual, ranking ICE, biblioteca de aprendizados e **Central de Exportação 2×2** (**Plano GA4 JSON**, **CSV**, **Relatório Executivo Markdown** e **Container GTM v2 `.json`** pronto para importar em *Admin → Import Container*). |
 
 ---
 
 ## 3. Arquitetura Híbrida
 
 - **Frontend:** React 19, Vite 6, TypeScript (`strict: true`) e Vanilla CSS utilizando exclusivamente os tokens oficiais `--tr-*` de `brand/tokens/brand.css` e fonte local `Inter`.
-- **Backend:** Node.js 22 (ES Modules) + Express 4 em [server.js](server.js), servindo o bundle estático (`dist/`) e a API REST (`/api/health`, `/api/audit-url`, `/api/ga4/report`, `/api/ai/recommend`, `/api/stats/ab`).
+- **Backend:** Node.js 22 (ES Modules) + Express 4 em [server.js](server.js), servindo o bundle estático (`dist/`) e a API REST (`/api/health`, `/api/audit-url`, `/api/ga4/report`, `/api/ga4/taxonomy`, `/api/gtm/export`, `/api/ai/recommend`, `/api/stats/ab`).
 - **Integrações Híbridas:**
   - **GA4 Data API v1beta (`server/ga4.js`):** consulta ao vivo de métricas, série diária e eventos por `pagePath` usando `propertyId` e OAuth token de sessão — com modo sandbox realista para os 5 objetivos (`saas_trial`, `checkout`, `leads`, `demo_booking`, `engagement`).
+  - **Auditoria de Taxonomia GA4 (`server/taxonomy.js`):** cruza eventos ativos no GA4 contra o plano aprovado (separando eventos automáticos `standard_ga4`), mede higiene `snake_case`, cobertura nas 4 etapas e gera `maturityScore` (0–100) + recomendações acionáveis.
+  - **Exportador de Container GTM v2 (`server/gtm.js`):** gera JSON oficial `exportFormatVersion: 2` com pasta dedicada, variáveis built-in, constante `GA4 - Measurement ID`, Data Layer Variables `dlv - <param>` deduplicadas, acionadores `CUSTOM_EVENT` e tags `gaawe` com `eventSettingsTable`.
   - **Crawler Anti-SSRF (`server/crawler.js`):** parsing estrutural com `cheerio` e proteção estrita contra SSRF (validação de protocolo, redirects manuais, timeout de 8s, limite de 1,5 MB e bloqueio de IPs privados, loopback, link-local, metadata e IPv6 interno).
   - **IA Plugável (`server/ai.js`):** chamadas estruturadas em JSON para **Gemini 2.5 Flash** e **OpenAI gpt-4o-mini** via headers de sessão (`x-ai-provider`, `x-ai-api-key`), com fallback transparente para motor heurístico contextual determinístico.
 - **Autenticação & Persistência:**
@@ -87,20 +89,21 @@ flowchart LR
 ## 5. Metodologia Estatística A/B (`server/stats.js`)
 
 - **Inversa Normal Padrão (`normInv`):** aproximação racional de Peter John Acklam.
-- **Função Erro Complementar (`erfc`):** cálculo preciso de p-value bilateral nas caudas extremas.
+- **Função Erro Complementar (`erfc`):** cálculo preciso de p-value bilateral e Qui-quadrado nas caudas extremas.
+- **Detector de SRM (*Sample Ratio Mismatch*):** teste Qui-quadrado de Pearson (`df = 1`) comparando a divisão observada A/B contra a esperada (`50/50`, `60/40`, `70/30`, `80/20`, `90/10`), com alerta crítico para `total >= 100 && p < 0.001`.
 - **Planejamento de Amostra:** cálculo por variante, total e dias estimados com ajuste de Bonferroni para mais de 2 variantes e tabela de sensibilidade MDE (`5%`, `10%`, `15%`, `20%`, `30%`).
-- **Avaliação Bayesiana Determinística:** `P(B > A)` estimada por 4.000 amostras Beta via Gamma (Marsaglia-Tsang) com PRNG Mulberry32 de seed fixo, reproduzível em qualquer execução.
+- **Avaliação Bayesiana Determinística + Curva Posterior Beta:** `P(B > A)` e **Perda Esperada** (`expectedLossVariantPct` e `expectedLossControlPct`) estimadas por 4.000 amostras Beta via Gamma (Marsaglia-Tsang) com PRNG Mulberry32 de seed fixo, acompanhadas de **48 pontos da densidade exata Beta(α, β)** via `logGamma` de Lanczos normalizada em escala logarítmica (estável até `n = 1.000.000`).
 
 ---
 
 ## 6. Performance & Experiência Mobile-First
 
-- **Code-Splitting (Vite):** chunks separados para `firebase`, `react-vendor`, telas (`HipotetizarView`, `ExperimentarView`, `CrescerView`) e modais (`SnippetModal`, `IntegrationsDrawer`) via `React.lazy` + `Suspense`.
-  - O chunk principal da aplicação foi reduzido de **860,81 kB** para **92,65 kB** (**28,44 kB** gzip), sem avisos de build.
+- **Code-Splitting (Vite):** chunks separados para `firebase`, `react-vendor`, telas (`HipotetizarView`, `ExperimentarView`, `CrescerView`) e modais (`SnippetModal`, `GtmExportModal`, `IntegrationsDrawer`) via `React.lazy` + `Suspense`.
+  - Chunk principal da aplicação: **111,60 kB** (**33,55 kB** gzip), com `GtmExportModal` isolado em **15,57 kB**, sem avisos de build.
 - **Mobile-First validado em `390×844` e Desktop em `1280×800`:**
   - Header compacto (**57px**) com o wordmark oficial (`wordmark-escuro.svg`) e **Bottom Tab Bar** fixa para os 4 pilares (sem scrollbar horizontal).
   - Tabelas convertidas automaticamente em **cards empilhados** no mobile (**Plano de Eventos GA4** e **Ranking ICE**).
-  - Modal **Ver snippet** em formato *bottom-sheet*, sliders ICE ergonômicos (`36px` de altura) em largura total e `IntegrationsDrawer` com rodapé fixo visível durante o scroll.
+  - Modais **Ver snippet** e **Container GTM** em formato *bottom-sheet*, sliders ICE ergonômicos (`36px`) em largura total e `IntegrationsDrawer` com rodapé fixo durante o scroll.
   - **Zero overflow horizontal** nos 4 pilares.
 
 ---
@@ -134,7 +137,7 @@ npm run dev        # Vite em http://localhost:5173 com proxy /api -> :8080
 
 ### Testes e lint de segurança
 ```bash
-npm test           # Executa testes unitários (node --test tests/engine.test.mjs — 7/7)
+npm test           # Executa testes unitários (node --test tests/engine.test.mjs — 13/13)
 npm run lint:rules # Valida firestore.rules com @firebase/eslint-plugin-security-rules
 ```
 
@@ -151,5 +154,5 @@ O **TupiniRocket** foi arquitetado e entregue por uma equipe coordenada de agent
 - **Brand & Frontend Lead (`pro`):** design system oficial TupiniRocket, Firebase Web SDK com *deferred sign-in*, telas dos 4 pilares, *code-splitting* e revisão mobile completa.
 - **UI Components Engineer (`flash`):** `AbCalculator`, `VariantPreview`, `SnippetModal` e `IntegrationsDrawer`.
 - **Firestore Rules Auditor (`pro`, somente leitura):** ciclos independentes de auditoria até atingir **5/5** em `firestore.rules`.
-- **QA & Docs Engineer (`flash_lite`):** suíte `tests/engine.test.mjs` (**7/7 aprovados**) e documentação de portfólio.
+- **QA & Docs Engineer (`flash_lite`):** suíte `tests/engine.test.mjs` (**13/13 aprovados**) e documentação de portfólio.
 - **Live Site Visual QA (`browser`, `flash`):** validação real no navegador em desktop (`1280×800`) e mobile (`390×844`) na URL publicada.
