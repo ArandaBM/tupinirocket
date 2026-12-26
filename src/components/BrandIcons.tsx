@@ -205,3 +205,36 @@ export function IconRefresh({ size = 16, label, ...rest }: IconProps) {
     </svg>
   );
 }
+
+export function IconDatabase({ size = 16, label, ...rest }: IconProps) {
+  return (
+    <svg {...makeBaseProps(size, label, rest)}>
+      <ellipse cx="12" cy="5" rx="8.5" ry="2.5" />
+      <path d="M3.5 5v14c0 1.38 3.8 2.5 8.5 2.5s8.5-1.12 8.5-2.5V5" />
+      <path d="M3.5 9.7c0 1.38 3.8 2.5 8.5 2.5s8.5-1.12 8.5-2.5" />
+      <path d="M3.5 14.4c0 1.38 3.8 2.5 8.5 2.5s8.5-1.12 8.5-2.5" />
+    </svg>
+  );
+}
+
+export function IconPrinter({ size = 16, label, ...rest }: IconProps) {
+  return (
+    <svg {...makeBaseProps(size, label, rest)}>
+      <path d="M6 9V3h12v6" />
+      <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+      <rect x="6" y="14" width="12" height="7" rx="1" />
+    </svg>
+  );
+}
+
+export function IconSplit({ size = 16, label, ...rest }: IconProps) {
+  return (
+    <svg {...makeBaseProps(size, label, rest)}>
+      <path d="M16 3h5v5" />
+      <path d="M8 3H3v5" />
+      <path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3" />
+      <path d="m15 9 6-6" />
+    </svg>
+  );
+}
+

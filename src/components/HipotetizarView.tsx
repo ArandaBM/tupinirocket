@@ -14,6 +14,7 @@ import {
   IconAlert,
   IconArrowRight,
   IconCode,
+  IconDatabase,
   IconDownload,
   IconHipotetizar,
   IconPlus,
@@ -38,6 +39,7 @@ export interface HipotetizarViewProps {
   onGenerateAi: () => Promise<void>;
   onOpenSnippet: (event: TrackingEventProposal) => void;
   onOpenGtmExport?: () => void;
+  onOpenBigQuerySql?: () => void;
   onSaveEvent: (event: TrackingEventProposal, nextStatus?: TrackingEventStatus) => Promise<void>;
   onChangeEventStatus: (event: TrackingEventProposal, status: TrackingEventStatus) => Promise<void>;
   onDeleteEvent: (event: TrackingEventProposal) => Promise<void>;
@@ -92,6 +94,7 @@ export function HipotetizarView({
   onGenerateAi,
   onOpenSnippet,
   onOpenGtmExport,
+  onOpenBigQuerySql,
   onSaveEvent,
   onChangeEventStatus,
   onDeleteEvent,
@@ -284,6 +287,16 @@ export function HipotetizarView({
               >
                 <IconDownload size={16} />
                 Container GTM (.json)
+              </button>
+            ) : null}
+            {onOpenBigQuerySql ? (
+              <button
+                type="button"
+                className="tr-btn tr-btn-ghost tr-btn-sm"
+                onClick={onOpenBigQuerySql}
+              >
+                <IconDatabase size={15} />
+                SQL BigQuery
               </button>
             ) : null}
             <button

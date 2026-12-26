@@ -9,9 +9,11 @@ import { AbCalculator } from './AbCalculator';
 import { VariantPreview } from './VariantPreview';
 import {
   IconCheck,
+  IconDatabase,
   IconExperimentar,
   IconPlus,
   IconSave,
+  IconSplit,
   IconTrash,
 } from './BrandIcons';
 
@@ -28,6 +30,8 @@ export interface ExperimentarViewProps {
   onSaveExperiment: (experiment: ExperimentProposal) => Promise<void>;
   onDeleteExperiment: (experiment: ExperimentProposal) => Promise<void>;
   onCreateBlankExperiment: (title: string) => Promise<void>;
+  onOpenSplitTest?: (experiment: ExperimentProposal) => void;
+  onOpenBigQuerySql?: (experimentId: string) => void;
   onNotify: (message: string, tone?: 'success' | 'info' | 'error') => void;
 }
 
@@ -56,6 +60,8 @@ export function ExperimentarView({
   onSaveExperiment,
   onDeleteExperiment,
   onCreateBlankExperiment,
+  onOpenSplitTest,
+  onOpenBigQuerySql,
   onNotify,
 }: ExperimentarViewProps) {
   const [newTitle, setNewTitle] = useState('');
@@ -248,6 +254,36 @@ export function ExperimentarView({
                 ) : null}
               </div>
             </div>
+
+            {onOpenSplitTest || onOpenBigQuerySql ? (
+              <div className="tr-exp-tools-row">
+                <div className="tr-inline-actions">
+                  {onOpenSplitTest ? (
+                    <button
+                      type="button"
+                      className="tr-btn tr-btn-gold tr-btn-sm"
+                      onClick={() => onOpenSplitTest(activeExperiment)}
+                    >
+                      <IconSplit size={15} />
+                      Código Split-Test A/B
+                    </button>
+                  ) : null}
+                  {onOpenBigQuerySql ? (
+                    <button
+                      type="button"
+                      className="tr-btn tr-btn-ghost tr-btn-sm"
+                      onClick={() => onOpenBigQuerySql(activeExperiment.id)}
+                    >
+                      <IconDatabase size={15} />
+                      SQL do Teste
+                    </button>
+                  ) : null}
+                </div>
+                <span className="tr-muted-xs">
+                  Implemente o sorteio anti-flicker ou consulte os resultados com checagem de SRM.
+                </span>
+              </div>
+            ) : null}
 
             {samplePlanNote ? (
               <div className="tr-note-banner is-success tr-mb-4" role="status">

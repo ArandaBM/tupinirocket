@@ -1,3 +1,4 @@
+import vm from 'node:vm';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -26,6 +27,16 @@ import {
 
 import { buildGtmContainer } from '../server/gtm.js';
 import { auditGa4Taxonomy } from '../server/taxonomy.js';
+import {
+  buildBigQuerySqlPack,
+  sanitizeBigQueryIdent,
+  escapeSqlString,
+} from '../server/bigquery.js';
+import {
+  buildExperimentKey,
+  inferCssSelector,
+  buildSplitTestSnippet,
+} from '../server/splittest.js';
 
 test('stats.js: normInv & erfc robustness', () => {
   assert.equal(Math.round(normInv(0.5) * 1000) / 1000, 0);
@@ -339,3 +350,478 @@ test('taxonomy.js: detecta eventos fora do padrão snake_case, reduz namingHygie
   assert.ok(issuesText.includes('CheckoutClick') || issuesText.includes('click-cta'));
 });
 
+// --- NOVOS TESTES: BIGQUERY.JS & SPLITTEST.JS ---
+
+test('bigquery.js: gera pacote completo com 4 queries Standard SQL, _TABLE_SUFFIX, combinedSql e contagens', () => {
+  const pack = buildBigQuerySqlPack({
+    projectName: 'TupiniRocket SaaS',
+    gcpProjectId: 'tupini-prod-01',
+    propertyId: '987654321',
+    pagePath: '/planos',
+    lookbackDays: 14,
+    events: [
+      {
+        eventName: 'page_view',
+        funnelStage: 'awareness',
+        parameters: [{ name: 'page_category', type: 'string' }],
+      },
+      {
+        eventName: 'pricing_scroll',
+        funnelStage: 'consideration',
+        parameters: [{ name: 'scroll_depth', type: 'number' }],
+      },
+      {
+        eventName: 'trial_signup',
+        funnelStage: 'conversion',
+        parameters: [{ name: 'is_annual', type: 'boolean' }],
+      },
+    ],
+    experiment: { id: 'exp_hero_1', title: 'Teste Headline Planos' },
+  });
+
+  assert.equal(pack.bundleFilename, 'bigquery-ga4-tupinirocket-saas.sql');
+  assert.equal(pack.tableRef, 'tupini-prod-01.analytics_987654321.events_*');
+  assert.equal(pack.lookbackDays, 14);
+  assert.equal(pack.eventCount, 3);
+  assert.equal(pack.parameterCount, 3);
+  assert.equal(pack.conversionEventName, 'trial_signup');
+  assert.equal(pack.queries.length, 4);
+
+  const queryIds = pack.queries.map((q) => q.id);
+  assert.deepEqual(queryIds, [
+    'funnel_sessions',
+    'events_flat_unnest',
+    'ab_experiment_results',
+    'telemetry_qa_health',
+  ]);
+
+  for (const q of pack.queries) {
+    assert.ok(q.sql.includes(`\`${pack.tableRef}\``), `Falta tableRef em ${q.id}`);
+    assert.ok(q.sql.includes('_TABLE_SUFFIX BETWEEN FORMAT_DATE'), `Falta _TABLE_SUFFIX em ${q.id}`);
+    assert.ok(q.sql.includes('INTERVAL 14 DAY'), `Falta lookbackDays=14 em ${q.id}`);
+    assert.ok(pack.combinedSql.includes(q.filename), `Falta ${q.filename} no combinedSql`);
+    assert.ok(pack.combinedSql.includes(q.sql), `Falta SQL de ${q.id} no combinedSql`);
+  }
+});
+
+test('bigquery.js: sanitização estrita anti-SQL injection, descarte de eventos inválidos e clamp de lookbackDays', () => {
+  assert.equal(sanitizeBigQueryIdent("proj'; DROP TABLE x; --", 'fallback-proj', 'project'), 'fallback-proj');
+  assert.equal(sanitizeBigQueryIdent("ds'; DROP TABLE x; --", 'fallback_ds', 'dataset'), 'fallback_ds');
+  assert.equal(escapeSqlString("a'b\\c\n"), "a\\'b\\\\c\\n");
+
+  const maxClampPack = buildBigQuerySqlPack({
+    projectName: 'Evil */ DROP TABLE x;',
+    gcpProjectId: "proj'; DROP TABLE x; --",
+    datasetId: "analytics_1'; DROP TABLE y; --",
+    pagePath: "/checkout'; DROP TABLE users; --",
+    lookbackDays: 9999,
+    events: [
+      { eventName: "bad'; DROP TABLE z;--", funnelStage: 'conversion' },
+      { eventName: 'Invalid-Event-Name', funnelStage: 'awareness' },
+      {
+        eventName: 'valid_lead',
+        funnelStage: 'conversion',
+        parameters: [
+          { name: "evil';--", type: 'string' },
+          { name: 'lead_source', type: 'string' },
+        ],
+      },
+    ],
+  });
+
+  assert.equal(maxClampPack.tableRef, 'meu-projeto-gcp.analytics_123456789.events_*');
+  assert.equal(maxClampPack.lookbackDays, 365);
+  assert.equal(maxClampPack.eventCount, 1);
+  assert.equal(maxClampPack.parameterCount, 1);
+  assert.ok(!maxClampPack.combinedSql.includes("proj'; DROP TABLE"));
+  assert.ok(!maxClampPack.combinedSql.includes("analytics_1'; DROP TABLE"));
+  assert.ok(!maxClampPack.combinedSql.includes("bad'; DROP TABLE"));
+  assert.ok(!maxClampPack.combinedSql.includes('Invalid-Event-Name'));
+  assert.ok(!maxClampPack.combinedSql.includes('Evil */'));
+  assert.ok(maxClampPack.combinedSql.includes('Evil * /'));
+  assert.ok(maxClampPack.combinedSql.includes("\\'; DROP TABLE users; --"));
+  assert.ok(!maxClampPack.combinedSql.includes("'/checkout'; DROP TABLE users; --'"));
+  assert.ok(maxClampPack.warnings.length >= 4);
+
+  const minClampPack = buildBigQuerySqlPack({
+    gcpProjectId: 'valid-gcp-123',
+    datasetId: 'analytics_777888',
+    lookbackDays: 0,
+    events: [{ eventName: 'page_view', funnelStage: 'awareness' }],
+  });
+  assert.equal(minClampPack.lookbackDays, 1);
+  assert.ok(minClampPack.queries[0].sql.includes('INTERVAL 1 DAY'));
+});
+
+test('bigquery.js: extração tipada de UNNEST(event_params), deduplicação e prefixo param_', () => {
+  const pack = buildBigQuerySqlPack({
+    gcpProjectId: 'tupini-analytics',
+    datasetId: 'analytics_555666',
+    events: [
+      {
+        eventName: 'view_item',
+        funnelStage: 'consideration',
+        parameters: [
+          { name: 'plan_name', type: 'string' },
+          { name: 'plan_price', type: 'number' },
+          { name: 'has_coupon', type: 'boolean' },
+        ],
+      },
+      {
+        eventName: 'begin_checkout',
+        funnelStage: 'conversion',
+        parametersJson: JSON.stringify([
+          { name: 'plan_name', type: 'string' },
+          { name: 'plan_price', type: 'number' },
+          { name: 'checkout_step', type: 'number' },
+        ]),
+      },
+    ],
+  });
+
+  assert.equal(pack.parameterCount, 4);
+  const flatQuery = pack.queries.find((q) => q.id === 'events_flat_unnest');
+  assert.ok(flatQuery);
+
+  assert.ok(
+    flatQuery.sql.includes(
+      "(SELECT value.string_value FROM UNNEST(event_params) WHERE key = 'plan_name') AS param_plan_name",
+    ),
+  );
+  assert.ok(
+    flatQuery.sql.includes(
+      "(SELECT COALESCE(CAST(value.int_value AS FLOAT64), value.float_value, value.double_value) FROM UNNEST(event_params) WHERE key = 'plan_price') AS param_plan_price",
+    ),
+  );
+  assert.ok(
+    flatQuery.sql.includes(
+      "(SELECT COALESCE(value.string_value, CAST(value.int_value AS STRING)) FROM UNNEST(event_params) WHERE key = 'has_coupon') AS param_has_coupon",
+    ),
+  );
+  assert.ok(flatQuery.sql.includes('AS param_checkout_step'));
+
+  // Garante que parâmetros duplicados entre eventos não gerem colunas repetidas
+  const planNameMatches = flatQuery.sql.match(/AS param_plan_name\b/g) || [];
+  const planPriceMatches = flatQuery.sql.match(/AS param_plan_price\b/g) || [];
+  assert.equal(planNameMatches.length, 1);
+  assert.equal(planPriceMatches.length, 1);
+});
+
+test('bigquery.js: alinhamento de experimentId com buildExperimentKey, join pós-exposição e srm_chi_square', () => {
+  const experiment = {
+    id: 'exp_fallback',
+    title: 'Teste Hero Conversão Imediata',
+  };
+  const expectedKey = buildExperimentKey(experiment);
+  const splitSnippet = buildSplitTestSnippet({ experiment });
+  const pack = buildBigQuerySqlPack({
+    gcpProjectId: 'tupini-ab-prod',
+    datasetId: 'analytics_112233',
+    events: [{ eventName: 'trial_started', funnelStage: 'conversion' }],
+    experiment,
+  });
+
+  assert.equal(pack.experimentId, expectedKey);
+  assert.equal(splitSnippet.experimentKey, pack.experimentId);
+
+  const abQuery = pack.queries.find((q) => q.id === 'ab_experiment_results');
+  assert.ok(abQuery);
+  assert.ok(abQuery.sql.includes(`key = 'experiment_id') = '${expectedKey}'`));
+  assert.ok(abQuery.sql.includes("event_name = 'experiment_impression'"));
+  assert.ok(abQuery.sql.includes("event_name = 'trial_started'"));
+  assert.ok(abQuery.sql.includes('c.conversion_ts >= e.exposure_ts'));
+  assert.ok(abQuery.sql.includes('srm_chi_square'));
+  assert.ok(abQuery.sql.includes('srm_status'));
+});
+
+test('splittest.js: buildExperimentKey determinístico e inferCssSelector sem falsos positivos', () => {
+  const title = 'Ação de Conversão: Headline Principal com Título Muito Longo Para Testar Limite';
+  const key1 = buildExperimentKey({ title });
+  const key2 = buildExperimentKey({ title });
+
+  assert.equal(key1, key2);
+  assert.ok(key1.startsWith('exp_'));
+  assert.ok(key1.length <= 40);
+  assert.match(key1, /^[a-z][a-z0-9_]{2,39}$/);
+  assert.ok(!/[áàãâéêíóôõúç]/i.test(key1));
+
+  // Evita prefixo duplicado exp_exp_
+  assert.equal(buildExperimentKey('exp_teste_cta_hero'), 'exp_teste_cta_hero');
+  assert.ok(!buildExperimentKey('exp_teste_cta_hero').startsWith('exp_exp_'));
+  assert.equal(buildExperimentKey({}), 'exp_tupinirocket_ab');
+
+  // Inferência esperada de seletores
+  assert.equal(inferCssSelector('Headline principal da dobra'), 'h1, [data-tr-target="headline"]');
+  assert.equal(inferCssSelector('Botão CTA primário'), 'a.cta, button.cta, [data-tr-target="primary-cta"]');
+  assert.equal(inferCssSelector('Formulário de cadastro'), 'form button[type="submit"], [data-tr-target="form-submit"]');
+  assert.equal(inferCssSelector('Tabela de preços e planos'), '.pricing-cta, [data-tr-target="pricing"]');
+
+  // Evita falso positivo em palavras que contêm "form" ou "cta" como substring
+  const defaultSel = '[data-tr-target="experiment-target"], h1';
+  assert.equal(inferCssSelector('Bloco de informação institucional'), defaultSel);
+  assert.equal(inferCssSelector('Texto para impactar visitantes'), defaultSel);
+});
+
+test('splittest.js: standaloneScript seguro contra XSS, previewUrls preservam query params, clamps e anti-flicker', () => {
+  const result = buildSplitTestSnippet({
+    projectName: 'TupiniRocket Store',
+    pageUrl: 'https://loja.tupinirocket.com.br/oferta?utm_source=meta&camp=2026',
+    experiment: {
+      title: 'Teste </script><script>alert(1)</script>',
+      controlCopy: 'Comece agora',
+      variantCopy: 'Teste grátis </script><img src=x onerror=alert(2)><!--',
+    },
+    cssSelector: 'h1.hero; } </style><script>alert(3)</script>',
+    trafficSplitVariantPct: 99,
+    cookieDays: 0,
+    includeAntiFlicker: true,
+  });
+
+  // Proteção XSS: somente a tag </script> de fechamento real deve existir sem escape
+  const rawClosingScriptTags = result.standaloneScript.match(/<\/script>/gi) || [];
+  assert.equal(rawClosingScriptTags.length, 1);
+  assert.ok(result.standaloneScript.includes('<\\/script'));
+  assert.ok(result.standaloneScript.includes('textContent'));
+  assert.ok(!result.standaloneScript.includes('innerHTML'));
+  assert.ok(!result.standaloneScript.includes('outerHTML'));
+  assert.ok(!result.cssSelector.includes(';') && !result.cssSelector.includes('}'));
+
+  // Preview URLs preservam query params existentes
+  const controlUrl = new URL(result.previewUrls.control);
+  const variantUrl = new URL(result.previewUrls.variant);
+  const resetUrl = new URL(result.previewUrls.reset);
+  const previewParam = `tr_preview_${result.experimentKey}`;
+
+  assert.equal(controlUrl.searchParams.get('utm_source'), 'meta');
+  assert.equal(controlUrl.searchParams.get('camp'), '2026');
+  assert.equal(controlUrl.searchParams.get(previewParam), 'A');
+  assert.equal(variantUrl.searchParams.get('utm_source'), 'meta');
+  assert.equal(variantUrl.searchParams.get(previewParam), 'B');
+  assert.equal(resetUrl.searchParams.get('utm_source'), 'meta');
+  assert.equal(resetUrl.searchParams.get(previewParam), 'reset');
+
+  // Clamp de split (10..90) e cookieDays (1..90)
+  assert.equal(result.trafficSplitVariantPct, 90);
+  assert.equal(result.trafficSplitControlPct, 10);
+  assert.equal(result.cookieDays, 1);
+
+  const minSplit = buildSplitTestSnippet({
+    pageUrl: 'https://loja.tupinirocket.com.br/',
+    experiment: { title: 'Min Split', variantCopy: 'Nova copy' },
+    trafficSplitVariantPct: 2,
+    cookieDays: 365,
+    includeAntiFlicker: false,
+  });
+
+  assert.equal(minSplit.trafficSplitVariantPct, 10);
+  assert.equal(minSplit.trafficSplitControlPct, 90);
+  assert.equal(minSplit.cookieDays, 90);
+  assert.ok(result.standaloneScript.includes(`<style id="tr-ab-style-${result.experimentKey}">`));
+  assert.ok(!minSplit.standaloneScript.includes('<style id="tr-ab-style-'));
+});
+
+test('splittest.js: gtmCustomHtml estritamente compatível com ES5 e compilável via new Function', () => {
+  const result = buildSplitTestSnippet({
+    projectName: 'TupiniRocket GTM',
+    pageUrl: 'https://app.tupinirocket.com.br/',
+    experiment: {
+      title: 'Teste Headline Checkout',
+      controlCopy: 'Finalizar compra',
+      variantCopy: 'Concluir pedido com garantia',
+      elementTarget: 'Botão CTA principal',
+    },
+    trafficSplitVariantPct: 50,
+    cookieDays: 30,
+    includeAntiFlicker: true,
+  });
+
+  const scriptMatch = result.gtmCustomHtml.match(/<script>([\s\S]*?)<\/script>/i);
+  assert.ok(scriptMatch && scriptMatch[1], 'gtmCustomHtml deve conter bloco <script>...</script>');
+  const innerScript = scriptMatch[1];
+
+  assert.ok(!/\bconst\s/.test(innerScript), 'GTM ES5 não deve usar const');
+  assert.ok(!/\blet\s/.test(innerScript), 'GTM ES5 não deve usar let');
+  assert.ok(!/=>/.test(innerScript), 'GTM ES5 não deve usar arrow function');
+  assert.ok(!innerScript.includes('`'), 'GTM ES5 não deve usar template literals');
+  assert.ok(!/URLSearchParams/.test(innerScript), 'GTM ES5 não deve usar URLSearchParams');
+  assert.ok(!/Object\.assign/.test(innerScript), 'GTM ES5 não deve usar Object.assign');
+  assert.ok(!/innerHTML/.test(innerScript), 'GTM não deve usar innerHTML');
+
+  assert.doesNotThrow(() => {
+    new Function(innerScript);
+  });
+});
+
+test('splittest.js: smoke test em runtime para preview A/B, reset, sticky bucketing e deduplicação no dataLayer', () => {
+  const snippet = buildSplitTestSnippet({
+    pageUrl: 'https://app.tupinirocket.com.br/landing',
+    experiment: {
+      title: 'Teste Runtime Headline',
+      controlCopy: 'Título Original',
+      variantCopy: 'Título Variante B',
+      elementTarget: 'Headline principal',
+    },
+    trafficSplitVariantPct: 50,
+    cookieDays: 30,
+    includeAntiFlicker: true,
+  });
+
+  const extractJs = (html) => {
+    const m = html.match(/<script>([\s\S]*?)<\/script>/i);
+    assert.ok(m && m[1]);
+    return m[1];
+  };
+
+  const standaloneJs = extractJs(snippet.standaloneScript);
+  const gtmJs = extractJs(snippet.gtmCustomHtml);
+  const previewParam = `tr_preview_${snippet.experimentKey}`;
+
+  function createRuntimeEnv({
+    search = '',
+    initialCookies = {},
+    initialStorage = {},
+    randomValue = 0.1,
+    existingTracked = null,
+  } = {}) {
+    const cookieJar = new Map(Object.entries(initialCookies));
+    const storageMap = new Map(Object.entries(initialStorage));
+    let cookieWrites = 0;
+    let storageWrites = 0;
+    let storageClears = 0;
+    const targetNode = { textContent: 'Título Original' };
+    const classSet = new Set();
+
+    const documentMock = {
+      readyState: 'complete',
+      documentElement: {
+        get className() {
+          return [...classSet].join(' ');
+        },
+        set className(val) {
+          classSet.clear();
+          String(val || '')
+            .split(/\s+/)
+            .filter(Boolean)
+            .forEach((c) => classSet.add(c));
+        },
+        classList: {
+          add: (c) => classSet.add(c),
+          remove: (c) => classSet.delete(c),
+          contains: (c) => classSet.has(c),
+        },
+      },
+      get cookie() {
+        return [...cookieJar.entries()]
+          .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
+          .join('; ');
+      },
+      set cookie(str) {
+        cookieWrites += 1;
+        const [pair, ...attrs] = String(str).split(';');
+        const eqIdx = pair.indexOf('=');
+        const name = pair.slice(0, eqIdx).trim();
+        const val = decodeURIComponent(pair.slice(eqIdx + 1));
+        const isDelete = attrs.some((a) => /max-age=0/i.test(a.trim()));
+        if (isDelete) {
+          cookieJar.delete(name);
+        } else {
+          cookieJar.set(name, val);
+        }
+      },
+      querySelectorAll: () => [targetNode],
+      addEventListener: () => {},
+    };
+
+    const sandbox = {
+      URLSearchParams,
+      RegExp,
+      Math: Object.assign(Object.create(Math), { random: () => randomValue }),
+      document: documentMock,
+      location: { search, protocol: 'https:' },
+      localStorage: {
+        getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+        setItem: (k, v) => {
+          storageWrites += 1;
+          storageMap.set(k, String(v));
+        },
+        removeItem: (k) => {
+          storageClears += 1;
+          storageMap.delete(k);
+        },
+      },
+      dataLayer: [],
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      __trTrackedExperiments: existingTracked || undefined,
+    };
+    sandbox.window = sandbox;
+
+    return {
+      sandbox,
+      cookieJar,
+      storageMap,
+      targetNode,
+      classSet,
+      getMetrics: () => ({ cookieWrites, storageWrites, storageClears }),
+    };
+  }
+
+  // 1. Preview B: aplica variante no DOM, não grava cookie/localStorage, envia preview_mode=true
+  const previewB = createRuntimeEnv({ search: `?${previewParam}=B` });
+  vm.runInNewContext(standaloneJs, previewB.sandbox);
+  assert.equal(previewB.targetNode.textContent, 'Título Variante B');
+  assert.equal(previewB.cookieJar.size, 0);
+  assert.equal(previewB.storageMap.size, 0);
+  assert.equal(previewB.getMetrics().cookieWrites, 0);
+  assert.equal(previewB.getMetrics().storageWrites, 0);
+  assert.equal(previewB.sandbox.dataLayer.length, 1);
+  assert.equal(previewB.sandbox.dataLayer[0].variant_id, 'B');
+  assert.equal(previewB.sandbox.dataLayer[0].preview_mode, true);
+
+  // 2. Preview A: mantém controle, não grava cookie/localStorage, envia preview_mode=true
+  const previewA = createRuntimeEnv({ search: `?${previewParam}=A` });
+  vm.runInNewContext(standaloneJs, previewA.sandbox);
+  assert.equal(previewA.targetNode.textContent, 'Título Original');
+  assert.equal(previewA.getMetrics().cookieWrites, 0);
+  assert.equal(previewA.getMetrics().storageWrites, 0);
+  assert.equal(previewA.sandbox.dataLayer.length, 1);
+  assert.equal(previewA.sandbox.dataLayer[0].variant_id, 'A');
+  assert.equal(previewA.sandbox.dataLayer[0].preview_mode, true);
+
+  // 3. Reset: limpa cookie e localStorage sem regravar e sem disparar experiment_impression
+  const resetEnv = createRuntimeEnv({
+    search: `?${previewParam}=reset`,
+    initialCookies: { [snippet.cookieName]: 'B' },
+    initialStorage: { [snippet.cookieName]: 'B' },
+  });
+  vm.runInNewContext(gtmJs, resetEnv.sandbox);
+  assert.equal(resetEnv.cookieJar.has(snippet.cookieName), false);
+  assert.equal(resetEnv.storageMap.has(snippet.cookieName), false);
+  assert.equal(resetEnv.getMetrics().storageWrites, 0);
+  assert.equal(resetEnv.getMetrics().storageClears, 1);
+  assert.equal(resetEnv.sandbox.dataLayer.length, 0);
+  assert.equal(resetEnv.targetNode.textContent, 'Título Original');
+
+  // 4. Visita normal + deduplicação de dataLayer.push + sticky bucketing
+  const normalVisit = createRuntimeEnv({ randomValue: 0.1 });
+  vm.runInNewContext(standaloneJs, normalVisit.sandbox);
+  assert.equal(normalVisit.cookieJar.get(snippet.cookieName), 'B');
+  assert.equal(normalVisit.storageMap.get(snippet.cookieName), 'B');
+  assert.equal(normalVisit.targetNode.textContent, 'Título Variante B');
+  assert.equal(normalVisit.sandbox.dataLayer.length, 1);
+  assert.equal(normalVisit.sandbox.dataLayer[0].preview_mode, undefined);
+
+  // Reexecução na mesma página não deve duplicar experiment_impression
+  vm.runInNewContext(standaloneJs, normalVisit.sandbox);
+  assert.equal(normalVisit.sandbox.dataLayer.length, 1);
+
+  // Nova página com cookie já gravado mantém 'B' mesmo com Math.random() alto (0.99 -> seria 'A')
+  const stickyVisit = createRuntimeEnv({
+    initialCookies: { [snippet.cookieName]: 'B' },
+    randomValue: 0.99,
+  });
+  vm.runInNewContext(gtmJs, stickyVisit.sandbox);
+  assert.equal(stickyVisit.targetNode.textContent, 'Título Variante B');
+  assert.equal(stickyVisit.sandbox.dataLayer.length, 1);
+  assert.equal(stickyVisit.sandbox.dataLayer[0].variant_id, 'B');
+});

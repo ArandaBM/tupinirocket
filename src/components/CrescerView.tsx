@@ -5,6 +5,7 @@ import {
   GOAL_LABELS,
   PRIORITY_LABELS,
   type ExperimentProposal,
+  type ExecutiveReportSimulation,
   type Ga4ReportResult,
   type PageAuditResult,
   type ProjectRecord,
@@ -14,7 +15,9 @@ import {
   IconArrowRight,
   IconCode,
   IconCrescer,
+  IconDatabase,
   IconDownload,
+  IconPrinter,
 } from './BrandIcons';
 
 export interface CrescerViewProps {
@@ -25,6 +28,8 @@ export interface CrescerViewProps {
   experiments: ExperimentProposal[];
   onOpenExperiment: (experimentId: string) => void;
   onOpenGtmExport?: () => void;
+  onOpenBigQuerySql?: () => void;
+  onOpenExecutiveReport?: (simulation: ExecutiveReportSimulation) => void;
   onNotify: (message: string, tone?: 'success' | 'info' | 'error') => void;
 }
 
@@ -71,6 +76,8 @@ export function CrescerView({
   experiments,
   onOpenExperiment,
   onOpenGtmExport,
+  onOpenBigQuerySql,
+  onOpenExecutiveReport,
   onNotify,
 }: CrescerViewProps) {
   const [simVisitors, setSimVisitors] = useState(Math.max(1000, project.monthlyVisitors));
@@ -131,6 +138,21 @@ export function CrescerView({
       projectedWidthPct,
     };
   }, [simVisitors, simBaseRate, simLiftPct, simTicket]);
+
+  const reportSimulation: ExecutiveReportSimulation = useMemo(
+    () => ({
+      visitors: simVisitors,
+      baseRate: simBaseRate,
+      liftPct: simLiftPct,
+      ticket: simTicket,
+      currentRevenue: simulation.currentRevenue,
+      projectedRevenue: simulation.projectedRevenue,
+      incrementalMonthly: simulation.incrementalMonthly,
+      incrementalAnnual: simulation.incrementalAnnual,
+      extraConversions: simulation.extraConversions,
+    }),
+    [simVisitors, simBaseRate, simLiftPct, simTicket, simulation]
+  );
 
   const handleExportJson = () => {
     const payload = {
@@ -272,9 +294,17 @@ export function CrescerView({
         </div>
 
         <div className="tr-view-actions">
-          <button type="button" className="tr-btn tr-btn-gold" onClick={handleExportMarkdown}>
-            <IconDownload size={16} />
-            Relatório Executivo
+          <button
+            type="button"
+            className="tr-btn tr-btn-gold"
+            onClick={() =>
+              onOpenExecutiveReport
+                ? onOpenExecutiveReport(reportSimulation)
+                : handleExportMarkdown()
+            }
+          >
+            <IconPrinter size={16} />
+            Relatório Executivo (PDF)
           </button>
         </div>
       </div>
@@ -461,6 +491,42 @@ export function CrescerView({
         </div>
 
         <div className="tr-export-grid">
+          <button
+            type="button"
+            className="tr-export-tile is-emphasis"
+            onClick={() =>
+              onOpenExecutiveReport
+                ? onOpenExecutiveReport(reportSimulation)
+                : handleExportMarkdown()
+            }
+          >
+            <span className="tr-export-icon">
+              <IconPrinter size={20} />
+            </span>
+            <strong>Relatório Executivo (PDF / Impressão)</strong>
+            <span>Prévia editorial A4 com diagnóstico, projeção financeira, ICE e taxonomia.</span>
+          </button>
+
+          {onOpenBigQuerySql ? (
+            <button type="button" className="tr-export-tile is-bigquery" onClick={onOpenBigQuerySql}>
+              <span className="tr-export-icon">
+                <IconDatabase size={20} />
+              </span>
+              <strong>Queries BigQuery GA4 (.sql)</strong>
+              <span>Pacote SQL com funil por sessão, tabela flat UNNEST, teste A/B + SRM e QA.</span>
+            </button>
+          ) : null}
+
+          {onOpenGtmExport ? (
+            <button type="button" className="tr-export-tile is-gtm" onClick={onOpenGtmExport}>
+              <span className="tr-export-icon">
+                <IconCode size={20} />
+              </span>
+              <strong>Exportar Container GTM (.json)</strong>
+              <span>Tags GA4, Triggers e Data Layer Variables prontos para importar no Google Tag Manager.</span>
+            </button>
+          ) : null}
+
           <button type="button" className="tr-export-tile" onClick={handleExportJson}>
             <span className="tr-export-icon">
               <IconDownload size={20} />
@@ -477,23 +543,13 @@ export function CrescerView({
             <span>Planilha compatível para revisão conjunta e acompanhamento de implantação.</span>
           </button>
 
-          <button type="button" className="tr-export-tile is-emphasis" onClick={handleExportMarkdown}>
+          <button type="button" className="tr-export-tile" onClick={handleExportMarkdown}>
             <span className="tr-export-icon">
               <IconDownload size={20} />
             </span>
             <strong>Exportar Relatório Executivo (Markdown)</strong>
             <span>Diagnóstico, projeção financeira, ranking ICE e aprendizados consolidados.</span>
           </button>
-
-          {onOpenGtmExport ? (
-            <button type="button" className="tr-export-tile is-gtm" onClick={onOpenGtmExport}>
-              <span className="tr-export-icon">
-                <IconCode size={20} />
-              </span>
-              <strong>Exportar Container GTM (.json)</strong>
-              <span>Tags GA4, Triggers e Data Layer Variables prontos para importar no Google Tag Manager.</span>
-            </button>
-          ) : null}
         </div>
       </article>
 

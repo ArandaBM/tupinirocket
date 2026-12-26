@@ -9,6 +9,8 @@ import { generateGrowthRecommendations } from './server/ai.js';
 import { calculateSampleSize, evaluateAbResults } from './server/stats.js';
 import { buildGtmContainer } from './server/gtm.js';
 import { auditGa4Taxonomy } from './server/taxonomy.js';
+import { buildBigQuerySqlPack } from './server/bigquery.js';
+import { buildSplitTestSnippet } from './server/splittest.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -237,6 +239,74 @@ app.post('/api/ga4/taxonomy', optionalAuth, (req, res) => {
       res,
       err,
       'Não foi possível auditar a taxonomia de eventos do GA4.',
+    );
+  }
+});
+
+app.post('/api/bigquery/sql', optionalAuth, (req, res) => {
+  try {
+    const {
+      projectName,
+      gcpProjectId,
+      datasetId,
+      propertyId,
+      pagePath,
+      lookbackDays,
+      events,
+      experiment,
+      experiments,
+    } = req.body || {};
+    const result = buildBigQuerySqlPack({
+      projectName,
+      gcpProjectId,
+      datasetId,
+      propertyId,
+      pagePath,
+      lookbackDays,
+      events,
+      experiment,
+      experiments,
+    });
+    return res.json(result);
+  } catch (err) {
+    return handleApiError(
+      res,
+      err,
+      'Não foi possível gerar as queries SQL para o BigQuery.',
+    );
+  }
+});
+
+app.post('/api/experiments/snippet', optionalAuth, (req, res) => {
+  try {
+    const {
+      projectName,
+      pageUrl,
+      experiment,
+      experimentKey,
+      cssSelector,
+      trafficSplitVariantPct,
+      cookieDays,
+      conversionEvent,
+      includeAntiFlicker,
+    } = req.body || {};
+    const result = buildSplitTestSnippet({
+      projectName,
+      pageUrl,
+      experiment,
+      experimentKey,
+      cssSelector,
+      trafficSplitVariantPct,
+      cookieDays,
+      conversionEvent,
+      includeAntiFlicker,
+    });
+    return res.json(result);
+  } catch (err) {
+    return handleApiError(
+      res,
+      err,
+      'Não foi possível gerar o snippet de Split-Test para este experimento.',
     );
   }
 });
