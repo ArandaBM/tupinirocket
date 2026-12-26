@@ -1938,7 +1938,19 @@ export function AdvancedStatsLab({
                         <h4 className="tr-adv-decision-headline">{grResult.headline}</h4>
                         <p className="tr-adv-decision-rationale">{grResult.rationale}</p>
                         <div className="tr-adv-primary-summary">
-                          <strong>Métrica primária:</strong> {grResult.primarySummary}
+                          <strong>Métrica primária:</strong>{' '}
+                          {typeof grResult.primarySummary === 'string' ? (
+                            grResult.primarySummary
+                          ) : (
+                            <span>
+                              {grResult.primarySummary.name}:{' '}
+                              {formatPctPt(grResult.primarySummary.controlRatePct, 2)} →{' '}
+                              {formatPctPt(grResult.primarySummary.variantRatePct, 2)} (
+                              {formatSignedPctPt(grResult.primarySummary.relativeLiftPct, 2, '%')} /{' '}
+                              {formatSignedPctPt(grResult.primarySummary.absoluteDiffPp, 2, ' p.p.')}
+                              , p = {formatPValuePt(grResult.primarySummary.pValue)})
+                            </span>
+                          )}
                         </div>
                       </article>
                     );
@@ -1967,7 +1979,7 @@ export function AdvancedStatsLab({
                             ) : (
                               <IconAlert size={13} />
                             )}
-                            <span>{getGuardrailStatusLabel(item.status)}</span>
+                            <span>{item.statusLabel || getGuardrailStatusLabel(item.status)}</span>
                           </span>
                         </div>
 
@@ -1998,7 +2010,7 @@ export function AdvancedStatsLab({
                             {formatPctPt(item.maxAllowedDegradationPct, 1)})
                           </span>
                         </div>
-                        <p className="tr-adv-eval-note">{item.note}</p>
+                        <p className="tr-adv-eval-note">{item.note || item.message || ''}</p>
                       </div>
                     ))}
                   </div>

@@ -115,7 +115,21 @@ export interface EvaluatedGuardrail extends GuardrailInput {
   deltaRelPct: number;
   degradationPct: number;
   status: 'ok' | 'warning' | 'violated';
-  note: string;
+  statusLabel?: string;
+  note?: string;
+  message?: string;
+}
+
+export interface GuardrailPrimarySummary {
+  name: string;
+  controlRatePct: number;
+  variantRatePct: number;
+  absoluteDiffPp: number;
+  relativeLiftPct: number;
+  pValue: number;
+  isSignificant: boolean;
+  minDesiredLiftPct: number;
+  meetsMinDesiredLift: boolean;
 }
 
 export type GuardrailDecision = 'ship' | 'iterate' | 'rollback' | 'wait';
@@ -125,7 +139,7 @@ export interface GuardrailMatrixResult {
   decisionLabel: string;
   headline: string;
   rationale: string;
-  primarySummary: string;
+  primarySummary: string | GuardrailPrimarySummary;
   evaluatedGuardrails: EvaluatedGuardrail[];
   nextActions: string[];
 }
