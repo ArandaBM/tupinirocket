@@ -3,6 +3,8 @@ import type {
   AiConfigSession,
   AiProvider,
   Ga4ConfigSession,
+  Ga4PropertiesResponse,
+  Ga4PropertySummary,
 } from '../types/growth';
 
 export interface IntegrationsDrawerProps {
@@ -15,6 +17,10 @@ export interface IntegrationsDrawerProps {
   onTestGa4?: (
     cfg: Ga4ConfigSession
   ) => Promise<{ ok: boolean; message: string }>;
+  onListGa4Properties?: (
+    accessToken: string,
+    useSandbox: boolean
+  ) => Promise<Ga4PropertiesResponse>;
 }
 
 const AI_PROVIDER_OPTIONS: Array<{
@@ -47,6 +53,7 @@ export function IntegrationsDrawer({
   onSaveGa4,
   onSaveAi,
   onTestGa4,
+  onListGa4Properties,
 }: IntegrationsDrawerProps) {
   const baseId = useId();
   const [draftGa4, setDraftGa4] = useState<Ga4ConfigSession>(ga4Config);
@@ -58,6 +65,13 @@ export function IntegrationsDrawer({
     ok: boolean;
     message: string;
   } | null>(null);
+  const [isLoadingGa4Props, setIsLoadingGa4Props] = useState<boolean>(false);
+  const [ga4Properties, setGa4Properties] = useState<Ga4PropertySummary[]>([]);
+  const [ga4PropertiesMeta, setGa4PropertiesMeta] = useState<{
+    source: Ga4PropertiesResponse['source'];
+    note: string;
+  } | null>(null);
+  const [ga4PropertiesError, setGa4PropertiesError] = useState<string | null>(null);
 
   const drawerRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -71,6 +85,9 @@ export function IntegrationsDrawer({
       setShowGa4Token(false);
       setShowAiKey(false);
       setGa4TestResult(null);
+      setGa4Properties([]);
+      setGa4PropertiesMeta(null);
+      setGa4PropertiesError(null);
       previousFocusRef.current =
         document.activeElement instanceof HTMLElement
           ? document.activeElement
@@ -139,6 +156,37 @@ export function IntegrationsDrawer({
     }
   };
 
+  const handleListProperties = async () => {
+    if (!onListGa4Properties) return;
+    const trimmedToken = draftGa4.accessToken.trim();
+    const useSandbox = !trimmedToken;
+    setIsLoadingGa4Props(true);
+    setGa4PropertiesError(null);
+    setGa4PropertiesMeta(null);
+    try {
+      const response = await onListGa4Properties(trimmedToken, useSandbox);
+      const list = Array.isArray(response.properties) ? response.properties : [];
+      setGa4Properties(list);
+      setGa4PropertiesMeta({
+        source: response.source,
+        note:
+          response.note ||
+          (response.source === 'ga4_admin_live'
+            ? `${list.length} propriedade(s) encontrada(s) na sua conta Google Analytics 4.`
+            : 'Propriedades demonstrativas carregadas (modo sandbox). Informe um token OAuth para listar suas propriedades reais.'),
+      });
+    } catch (err) {
+      setGa4Properties([]);
+      setGa4PropertiesError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível listar as propriedades do Google Analytics 4 agora.'
+      );
+    } finally {
+      setIsLoadingGa4Props(false);
+    }
+  };
+
   const handleClearGa4 = () => {
     setDraftGa4({
       propertyId: '',
@@ -146,6 +194,9 @@ export function IntegrationsDrawer({
       pagePath: '/',
     });
     setGa4TestResult(null);
+    setGa4Properties([]);
+    setGa4PropertiesMeta(null);
+    setGa4PropertiesError(null);
   };
 
   const handleSave = (e: React.FormEvent) => {
@@ -323,6 +374,16 @@ export function IntegrationsDrawer({
               </div>
 
               <div className="tr-drawer-inline-actions">
+                {onListGa4Properties && (
+                  <button
+                    type="button"
+                    className="tr-btn tr-btn-ghost"
+                    disabled={isLoadingGa4Props}
+                    onClick={handleListProperties}
+                  >
+                    {isLoadingGa4Props ? 'Listando...' : 'Listar propriedades GA4'}
+                  </button>
+                )}
                 {onTestGa4 && (
                   <button
                     type="button"
@@ -341,6 +402,56 @@ export function IntegrationsDrawer({
                   Limpar
                 </button>
               </div>
+
+              {ga4PropertiesError && (
+                <div className="tr-status-banner tr-status-warn" role="alert">
+                  <span>{ga4PropertiesError}</span>
+                </div>
+              )}
+
+              {ga4PropertiesMeta && (
+                <div
+                  className={
+                    ga4PropertiesMeta.source === 'ga4_admin_live'
+                      ? 'tr-status-banner tr-status-ok'
+                      : 'tr-note-banner'
+                  }
+                  role="status"
+                  aria-live="polite"
+                >
+                  <span>{ga4PropertiesMeta.note}</span>
+                </div>
+              )}
+
+              {ga4Properties.length > 0 && (
+                <div className="tr-field">
+                  <label className="tr-label" htmlFor={`${baseId}-ga4-props-select`}>
+                    Selecionar propriedade encontrada
+                  </label>
+                  <select
+                    id={`${baseId}-ga4-props-select`}
+                    className="tr-select"
+                    value={
+                      ga4Properties.some((p) => p.propertyId === draftGa4.propertyId)
+                        ? draftGa4.propertyId
+                        : ''
+                    }
+                    onChange={(e) => {
+                      const selectedId = e.target.value;
+                      if (selectedId) {
+                        setDraftGa4((prev) => ({ ...prev, propertyId: selectedId }));
+                      }
+                    }}
+                  >
+                    <option value="">Selecione uma propriedade GA4...</option>
+                    {ga4Properties.map((prop) => (
+                      <option key={prop.propertyId} value={prop.propertyId}>
+                        {prop.displayName} ({prop.propertyId}) — {prop.accountName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {ga4TestResult && (
                 <div

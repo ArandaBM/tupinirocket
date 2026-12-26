@@ -285,6 +285,144 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AuditSnapshot": {
+      "title": "AuditSnapshot",
+      "description": "Snapshot histórico imutável de auditoria, maturidade e conversão de um projeto.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID do usuário autenticado proprietário do snapshot (1 a 128 caracteres, imutável).",
+          "maxLength": 128
+        },
+        "projectId": {
+          "type": "string",
+          "description": "ID do documento pai em /projects pertencente ao proprietário (imutável).",
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9_-]{1,120}$"
+        },
+        "label": {
+          "type": "string",
+          "description": "Rótulo identificador do snapshot (1 a 100 caracteres).",
+          "maxLength": 100
+        },
+        "auditScore": {
+          "type": "integer",
+          "description": "Pontuação inteira de auditoria da página (0 a 100)."
+        },
+        "maturityScore": {
+          "type": "integer",
+          "description": "Pontuação inteira de maturidade de mensuração GA4 (0 a 100)."
+        },
+        "conversionRate": {
+          "type": "number",
+          "description": "Taxa de conversão em porcentagem registrada no snapshot (0 a 100)."
+        },
+        "implementedEventsCount": {
+          "type": "integer",
+          "description": "Quantidade inteira de eventos implementados (0 a 500, <= totalEventsCount)."
+        },
+        "totalEventsCount": {
+          "type": "integer",
+          "description": "Quantidade inteira total de eventos planejados (0 a 500)."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp de criação (Firestore timestamp, imutável, == request.time)."
+        }
+      },
+      "required": [
+        "ownerId",
+        "projectId",
+        "label",
+        "auditScore",
+        "maturityScore",
+        "conversionRate",
+        "implementedEventsCount",
+        "totalEventsCount",
+        "createdAt"
+      ]
+    },
+    "SharedReport": {
+      "title": "SharedReport",
+      "description": "Metadados privados do dono para controle de relatórios compartilháveis por slug criptográfico aleatório não enumerável (20 a 40 caracteres alfanuméricos). Não armazena payloadJson.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID do usuário autenticado proprietário do relatório compartilhado (1 a 128 caracteres, imutável).",
+          "maxLength": 128
+        },
+        "projectId": {
+          "type": "string",
+          "description": "ID do documento pai em /projects pertencente ao proprietário (imutável).",
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9_-]{1,120}$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Título executivo do relatório compartilhado (1 a 140 caracteres).",
+          "maxLength": 140
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Controla se a projeção pública correspondente em /publicReports está ativa."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp de criação (Firestore timestamp, imutável, == request.time)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp de atualização (Firestore timestamp, == request.time)."
+        }
+      },
+      "required": [
+        "ownerId",
+        "projectId",
+        "title",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicReport": {
+      "title": "PublicReport",
+      "description": "Projeção pública sanitizada do relatório executivo compartilhável por slug (sem ownerId e sem projectId).",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Título executivo do relatório público (1 a 140 caracteres).",
+          "maxLength": 140
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Controla se leitura pública individual (get) pelo slug está habilitada."
+        },
+        "payloadJson": {
+          "type": "string",
+          "description": "Payload JSON sanitizado sem PII/segredos (2..45000 caracteres, objeto JSON).",
+          "minLength": 2,
+          "maxLength": 45000
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp de criação (Firestore timestamp, imutável, == request.time)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp de atualização (Firestore timestamp, == request.time)."
+        }
+      },
+      "required": [
+        "title",
+        "isPublic",
+        "payloadJson",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -299,6 +437,18 @@
     "/experiments/{experimentId}": {
       "schema": "Experiment",
       "description": "Hipóteses e testes A/B priorizados com ICE e resultados vinculados a um projeto."
+    },
+    "/auditSnapshots/{snapshotId}": {
+      "schema": "AuditSnapshot",
+      "description": "Snapshots históricos imutáveis de auditoria e maturidade vinculados a um projeto do proprietário (sem update)."
+    },
+    "/sharedReports/{shareSlug}": {
+      "schema": "SharedReport",
+      "description": "Metadados privados de controle por slug ^[a-zA-Z0-9]{20,40}$; get/list/create/update/delete restritos ao proprietário (zero leitura pública)."
+    },
+    "/publicReports/{shareSlug}": {
+      "schema": "PublicReport",
+      "description": "Projeção pública sanitizada por slug ^[a-zA-Z0-9]{20,40}$ sem ownerId nem projectId; get público somente quando isPublic == true, list negado, escrita autorizada via /sharedReports/{shareSlug}."
     }
   }
 }

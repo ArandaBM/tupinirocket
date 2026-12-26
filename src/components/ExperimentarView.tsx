@@ -1,9 +1,15 @@
-import { useState, type FormEvent } from 'react';
+import { lazy, Suspense, useState, type FormEvent } from 'react';
 import {
   EXPERIMENT_STATUS_LABELS,
   type ExperimentProposal,
   type ExperimentStatus,
+  type GuardrailMatrixRequest,
+  type GuardrailMatrixResult,
+  type MultiVariantRequest,
+  type MultiVariantResult,
   type ProjectRecord,
+  type SequentialTestRequest,
+  type SequentialTestResult,
 } from '../types/growth';
 import { AbCalculator } from './AbCalculator';
 import { VariantPreview } from './VariantPreview';
@@ -15,7 +21,12 @@ import {
   IconSave,
   IconSplit,
   IconTrash,
+  IconWand,
 } from './BrandIcons';
+
+const AdvancedStatsLab = lazy(() =>
+  import('./AdvancedStatsLab').then((m) => ({ default: m.AdvancedStatsLab }))
+);
 
 export interface ExperimentarViewProps {
   project: ProjectRecord;
@@ -31,7 +42,11 @@ export interface ExperimentarViewProps {
   onDeleteExperiment: (experiment: ExperimentProposal) => Promise<void>;
   onCreateBlankExperiment: (title: string) => Promise<void>;
   onOpenSplitTest?: (experiment: ExperimentProposal) => void;
+  onOpenCopyLab?: (experiment: ExperimentProposal) => void;
   onOpenBigQuerySql?: (experimentId: string) => void;
+  onEvaluateSequential?: (req: SequentialTestRequest) => Promise<SequentialTestResult>;
+  onEvaluateMultiVariant?: (req: MultiVariantRequest) => Promise<MultiVariantResult>;
+  onEvaluateGuardrails?: (req: GuardrailMatrixRequest) => Promise<GuardrailMatrixResult>;
   onNotify: (message: string, tone?: 'success' | 'info' | 'error') => void;
 }
 
@@ -61,7 +76,11 @@ export function ExperimentarView({
   onDeleteExperiment,
   onCreateBlankExperiment,
   onOpenSplitTest,
+  onOpenCopyLab,
   onOpenBigQuerySql,
+  onEvaluateSequential,
+  onEvaluateMultiVariant,
+  onEvaluateGuardrails,
   onNotify,
 }: ExperimentarViewProps) {
   const [newTitle, setNewTitle] = useState('');
@@ -255,7 +274,7 @@ export function ExperimentarView({
               </div>
             </div>
 
-            {onOpenSplitTest || onOpenBigQuerySql ? (
+            {onOpenSplitTest || onOpenCopyLab || onOpenBigQuerySql ? (
               <div className="tr-exp-tools-row">
                 <div className="tr-inline-actions">
                   {onOpenSplitTest ? (
@@ -266,6 +285,16 @@ export function ExperimentarView({
                     >
                       <IconSplit size={15} />
                       Código Split-Test A/B
+                    </button>
+                  ) : null}
+                  {onOpenCopyLab ? (
+                    <button
+                      type="button"
+                      className="tr-btn tr-btn-ghost tr-btn-sm"
+                      onClick={() => onOpenCopyLab(activeExperiment)}
+                    >
+                      <IconWand size={15} />
+                      Laboratório de Copy CRO
                     </button>
                   ) : null}
                   {onOpenBigQuerySql ? (
@@ -280,7 +309,7 @@ export function ExperimentarView({
                   ) : null}
                 </div>
                 <span className="tr-muted-xs">
-                  Implemente o sorteio anti-flicker ou consulte os resultados com checagem de SRM.
+                  Implemente o sorteio anti-flicker, gere copies para Variante B ou consulte os resultados com SRM.
                 </span>
               </div>
             ) : null}
@@ -475,6 +504,26 @@ export function ExperimentarView({
               onNotify(note, 'info');
             }}
           />
+
+          {onEvaluateSequential && onEvaluateMultiVariant && onEvaluateGuardrails ? (
+            <Suspense
+              fallback={
+                <div className="tr-card tr-loading-card" role="status">
+                  Carregando laboratório estatístico avançado...
+                </div>
+              }
+            >
+              <AdvancedStatsLab
+                experiment={activeExperiment}
+                baselineRatePct={
+                  project.baselineConversionRate > 0 ? project.baselineConversionRate : 2.5
+                }
+                onEvaluateSequential={onEvaluateSequential}
+                onEvaluateMultiVariant={onEvaluateMultiVariant}
+                onEvaluateGuardrails={onEvaluateGuardrails}
+              />
+            </Suspense>
+          ) : null}
         </>
       )}
     </section>

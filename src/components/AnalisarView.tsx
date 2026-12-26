@@ -1,7 +1,10 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useMemo, useState, type FormEvent } from 'react';
 import {
   GOAL_LABELS,
   type BusinessGoal,
+  type CompetitiveCompareRequest,
+  type CompetitiveCompareResult,
+  type CompetitiveGapHypothesis,
   type Ga4ReportResult,
   type PageAuditResult,
   type ProjectRecord,
@@ -18,6 +21,10 @@ import {
   IconTrash,
 } from './BrandIcons';
 import { TaxonomyAuditCard } from './TaxonomyAuditCard';
+
+const CompetitorComparePanel = lazy(() =>
+  import('./CompetitorComparePanel').then((m) => ({ default: m.CompetitorComparePanel }))
+);
 
 export interface AuditFormValues {
   name: string;
@@ -51,6 +58,9 @@ export interface AnalisarViewProps {
   onOpenIntegrations: () => void;
   onOpenGtmExport?: () => void;
   onImportUndocumentedEvent?: (eventName: string) => void;
+  onCompareUrls?: (req: CompetitiveCompareRequest) => Promise<CompetitiveCompareResult>;
+  onPromoteGapToExperiment?: (gap: CompetitiveGapHypothesis) => Promise<void> | void;
+  onNotify?: (msg: string, tone?: 'success' | 'info' | 'error') => void;
 }
 
 function getScoreMeta(score: number): { label: string; className: string; color: string } {
@@ -109,6 +119,9 @@ export function AnalisarView({
   onOpenIntegrations,
   onOpenGtmExport,
   onImportUndocumentedEvent,
+  onCompareUrls,
+  onPromoteGapToExperiment,
+  onNotify,
 }: AnalisarViewProps) {
   const [showAuditForm, setShowAuditForm] = useState(false);
   const [mode, setMode] = useState<'url' | 'html'>('url');
@@ -932,6 +945,24 @@ export function AnalisarView({
           onOpenGtmExport={onOpenGtmExport}
           onGoToHipotetizar={onGoToHipotetizar}
         />
+      ) : null}
+
+      {onCompareUrls ? (
+        <Suspense
+          fallback={
+            <div className="tr-card tr-loading-card" role="status">
+              Carregando comparativo competitivo...
+            </div>
+          }
+        >
+          <CompetitorComparePanel
+            project={activeProject}
+            primaryAudit={audit}
+            onCompare={onCompareUrls}
+            onPromoteGapToExperiment={onPromoteGapToExperiment ?? (() => {})}
+            onNotify={onNotify ?? (() => {})}
+          />
+        </Suspense>
       ) : null}
     </section>
   );
