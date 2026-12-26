@@ -27,15 +27,20 @@ import {
   IconCheck,
   IconCrescer,
   IconExperimentar,
-  IconPlus,
   IconRefresh,
-  IconTrash,
 } from './BrandIcons';
+import {
+  IntegrationRequiredCard,
+  IntegrationSourceBadge,
+  type DataSourceMode,
+} from './IntegrationGateBanner';
 import '../styles/pack7.css';
 
 export interface AdvancedStatsLabProps {
   experiment: ExperimentProposal;
   baselineRatePct: number;
+  dataSourceMode?: DataSourceMode;
+  onOpenIntegrations?: () => void;
   onEvaluateSequential: (req: SequentialTestRequest) => Promise<SequentialTestResult>;
   onEvaluateMultiVariant: (req: MultiVariantRequest) => Promise<MultiVariantResult>;
   onEvaluateGuardrails: (req: GuardrailMatrixRequest) => Promise<GuardrailMatrixResult>;
@@ -381,6 +386,8 @@ function IconShield({ size = 18 }: { size?: number }) {
 export function AdvancedStatsLab({
   experiment,
   baselineRatePct,
+  dataSourceMode,
+  onOpenIntegrations,
   onEvaluateSequential,
   onEvaluateMultiVariant,
   onEvaluateGuardrails,
@@ -393,21 +400,17 @@ export function AdvancedStatsLab({
     guardrails: null,
   });
 
+  const effectiveMode: DataSourceMode = dataSourceMode ?? 'demo_readonly';
+  const isIntegrationRequired = effectiveMode === 'integration_required';
+
   // =========================================================================
-  // Aba 1: Estado do Teste Sequencial (mSPRT)
+  // Aba 1: Dados observados (somente leitura) & parâmetros do Teste Sequencial (mSPRT)
   // =========================================================================
-  const [seqControlVisitors, setSeqControlVisitors] = useState<number>(
-    Math.max(0, experiment.controlVisitors)
-  );
-  const [seqControlConversions, setSeqControlConversions] = useState<number>(
-    Math.max(0, experiment.controlConversions)
-  );
-  const [seqVariantVisitors, setSeqVariantVisitors] = useState<number>(
-    Math.max(0, experiment.variantVisitors)
-  );
-  const [seqVariantConversions, setSeqVariantConversions] = useState<number>(
-    Math.max(0, experiment.variantConversions)
-  );
+  const seqControlVisitors = Math.max(0, Math.round(experiment.controlVisitors || 0));
+  const seqControlConversions = Math.max(0, Math.round(experiment.controlConversions || 0));
+  const seqVariantVisitors = Math.max(0, Math.round(experiment.variantVisitors || 0));
+  const seqVariantConversions = Math.max(0, Math.round(experiment.variantConversions || 0));
+
   const [seqAlpha, setSeqAlpha] = useState<number>(0.05);
   const [seqTau, setSeqTau] = useState<number>(0.01);
 
@@ -418,7 +421,7 @@ export function AdvancedStatsLab({
   const [seqRetryTick, setSeqRetryTick] = useState<number>(0);
 
   // =========================================================================
-  // Aba 2: Estado Multi-Variantes (A/B/C/n)
+  // Aba 2: Estado Multi-Variantes (A/B/C/n) — braços observados + tráfego esperado/α
   // =========================================================================
   const [mvArms, setMvArms] = useState<MultiVariantArmInput[]>(() =>
     buildSeededArms(experiment, baselineRatePct)
@@ -432,7 +435,7 @@ export function AdvancedStatsLab({
   const [mvRetryTick, setMvRetryTick] = useState<number>(0);
 
   // =========================================================================
-  // Aba 3: Estado da Matriz de Guardrails
+  // Aba 3: Estado da Matriz de Guardrails — métricas observadas + governança do PO
   // =========================================================================
   const [grPrimary, setGrPrimary] = useState<GuardrailMatrixRequest['primary']>(() =>
     buildSeededPrimary(experiment, baselineRatePct)
@@ -447,20 +450,59 @@ export function AdvancedStatsLab({
   const grRequestCounter = useRef<number>(0);
   const [grRetryTick, setGrRetryTick] = useState<number>(0);
 
-  // Sincroniza quando o experimento ativo muda
-  useEffect(() => {
-    setSeqControlVisitors(Math.max(0, experiment.controlVisitors));
-    setSeqControlConversions(Math.max(0, experiment.controlConversions));
-    setSeqVariantVisitors(Math.max(0, experiment.variantVisitors));
-    setSeqVariantConversions(Math.max(0, experiment.variantConversions));
+  const prevExpIdRef = useRef<string>(experiment.id);
 
-    setMvArms(buildSeededArms(experiment, baselineRatePct));
-    setGrPrimary(buildSeededPrimary(experiment, baselineRatePct));
-    setGrGuardrails(buildSeededGuardrails(experiment));
-  }, [experiment.id, baselineRatePct]);
+  // Sincroniza dados observados quando o experimento ativo ou métricas mudam
+  useEffect(() => {
+    const isSameExp = prevExpIdRef.current === experiment.id;
+    prevExpIdRef.current = experiment.id;
+
+    const seededArms = buildSeededArms(experiment, baselineRatePct);
+    setMvArms((prev) =>
+      isSameExp && prev.length === seededArms.length
+        ? seededArms.map((arm, idx) => ({
+            ...arm,
+            expectedTrafficPct: prev[idx]?.expectedTrafficPct ?? arm.expectedTrafficPct,
+          }))
+        : seededArms
+    );
+
+    const seededPrimary = buildSeededPrimary(experiment, baselineRatePct);
+    setGrPrimary((prev) =>
+      isSameExp
+        ? { ...seededPrimary, minDesiredLiftPct: prev.minDesiredLiftPct }
+        : seededPrimary
+    );
+
+    const seededGuardrails = buildSeededGuardrails(experiment);
+    setGrGuardrails((prev) =>
+      isSameExp && prev.length === seededGuardrails.length
+        ? seededGuardrails.map((gr, idx) => ({
+            ...gr,
+            direction: prev[idx]?.direction ?? gr.direction,
+            maxAllowedDegradationPct:
+              prev[idx]?.maxAllowedDegradationPct ?? gr.maxAllowedDegradationPct,
+          }))
+        : seededGuardrails
+    );
+  }, [
+    experiment.id,
+    experiment.controlVisitors,
+    experiment.controlConversions,
+    experiment.variantVisitors,
+    experiment.variantConversions,
+    experiment.expectedLiftPct,
+    experiment.primaryMetric,
+    experiment.guardrailMetric,
+    baselineRatePct,
+  ]);
 
   // Chamada debounced (250ms) — Teste Sequencial
   useEffect(() => {
+    if (isIntegrationRequired) {
+      setSeqLoading(false);
+      return;
+    }
     const reqId = ++seqRequestCounter.current;
     setSeqLoading(true);
     const timer = window.setTimeout(async () => {
@@ -498,6 +540,7 @@ export function AdvancedStatsLab({
 
     return () => window.clearTimeout(timer);
   }, [
+    isIntegrationRequired,
     seqControlVisitors,
     seqControlConversions,
     seqVariantVisitors,
@@ -510,6 +553,10 @@ export function AdvancedStatsLab({
 
   // Chamada debounced (250ms) — Multi-Variantes
   useEffect(() => {
+    if (isIntegrationRequired) {
+      setMvLoading(false);
+      return;
+    }
     const reqId = ++mvRequestCounter.current;
     setMvLoading(true);
     const timer = window.setTimeout(async () => {
@@ -542,10 +589,14 @@ export function AdvancedStatsLab({
     }, DEBOUNCE_MS);
 
     return () => window.clearTimeout(timer);
-  }, [mvArms, mvAlpha, mvRetryTick, onEvaluateMultiVariant]);
+  }, [isIntegrationRequired, mvArms, mvAlpha, mvRetryTick, onEvaluateMultiVariant]);
 
   // Chamada debounced (250ms) — Matriz de Guardrails
   useEffect(() => {
+    if (isIntegrationRequired) {
+      setGrLoading(false);
+      return;
+    }
     const reqId = ++grRequestCounter.current;
     setGrLoading(true);
     const timer = window.setTimeout(async () => {
@@ -579,7 +630,7 @@ export function AdvancedStatsLab({
     }, DEBOUNCE_MS);
 
     return () => window.clearTimeout(timer);
-  }, [grPrimary, grGuardrails, grRetryTick, onEvaluateGuardrails]);
+  }, [isIntegrationRequired, grPrimary, grGuardrails, grRetryTick, onEvaluateGuardrails]);
 
   // Navegação acessível por teclado nas abas (setas, Home, End)
   const handleTabKeyDown = useCallback(
@@ -647,36 +698,7 @@ export function AdvancedStatsLab({
     };
   }, [seqResult]);
 
-  // Handlers Multi-Variantes
-  const handleAddArm = () => {
-    if (mvArms.length >= 5) return;
-    const letters = ['A', 'B', 'C', 'D', 'E'];
-    const nextLetter = letters[mvArms.length] ?? String(mvArms.length + 1);
-    const controlArm = mvArms[0];
-    const baseVisitors = Math.max(100, controlArm?.visitors || 1500);
-    const baseRate =
-      controlArm && controlArm.visitors > 0
-        ? controlArm.conversions / controlArm.visitors
-        : Math.max(0.01, baselineRatePct / 100);
-
-    const nextArm: MultiVariantArmInput = {
-      id: `arm-${nextLetter.toLowerCase()}-${Date.now()}`,
-      name: `Variante ${nextLetter}`,
-      visitors: baseVisitors,
-      conversions: Math.min(baseVisitors, Math.round(baseVisitors * baseRate * 1.1)),
-      expectedTrafficPct: 20,
-    };
-    setMvArms((prev) => rebalanceTrafficEqual([...prev, nextArm]));
-  };
-
-  const handleRemoveArm = (armId: string) => {
-    setMvArms((prev) => {
-      if (prev.length <= 2) return prev;
-      const filtered = prev.filter((item) => item.id !== armId);
-      return rebalanceTrafficEqual(filtered);
-    });
-  };
-
+  // Handlers Multi-Variantes (somente ajuste de tráfego esperado)
   const handleUpdateArm = (armId: string, patch: Partial<MultiVariantArmInput>) => {
     setMvArms((prev) =>
       prev.map((arm) => (arm.id === armId ? { ...arm, ...patch } : arm))
@@ -692,46 +714,7 @@ export function AdvancedStatsLab({
     [mvArms]
   );
 
-  // Handlers Guardrails
-  const handleAddGuardrail = () => {
-    if (grGuardrails.length >= 4) return;
-    const templates: Array<Omit<GuardrailInput, 'id'>> = [
-      {
-        name: 'Taxa de erro no checkout',
-        unit: '%',
-        controlValue: 1.2,
-        variantValue: 1.15,
-        direction: 'lower_is_better',
-        maxAllowedDegradationPct: 10,
-        pValue: 0.55,
-      },
-      {
-        name: 'Ticket médio (AOV)',
-        unit: 'R$',
-        controlValue: 189,
-        variantValue: 192,
-        direction: 'higher_is_better',
-        maxAllowedDegradationPct: 5,
-        pValue: 0.34,
-      },
-    ];
-    const template = templates[grGuardrails.length % templates.length];
-    setGrGuardrails((prev) => [
-      ...prev,
-      {
-        id: `gr-${Date.now()}`,
-        ...template,
-      },
-    ]);
-  };
-
-  const handleRemoveGuardrail = (index: number) => {
-    setGrGuardrails((prev) => {
-      if (prev.length <= 1) return prev;
-      return prev.filter((_, idx) => idx !== index);
-    });
-  };
-
+  // Handlers Guardrails (somente governança do PO)
   const handleUpdateGuardrail = (index: number, patch: Partial<GuardrailInput>) => {
     setGrGuardrails((prev) =>
       prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item))
@@ -818,155 +801,123 @@ export function AdvancedStatsLab({
           aria-labelledby={`${baseId}-tab-sequential`}
           className="tr-adv-panel"
         >
-          <div className="tr-adv-split-layout">
-            {/* Coluna de entradas */}
-            <div className="tr-adv-card-inset">
-              <div className="tr-adv-section-head">
-                <h4 className="tr-adv-section-title">Dados acumulados &amp; parâmetros mSPRT</h4>
-                {seqControlVisitors === 0 && seqVariantVisitors === 0 ? (
-                  <button
-                    type="button"
-                    className="tr-adv-btn tr-adv-btn-ghost tr-adv-btn-sm"
-                    onClick={() => {
-                      setSeqControlVisitors(1800);
-                      setSeqControlConversions(58);
-                      setSeqVariantVisitors(1820);
-                      setSeqVariantConversions(83);
-                    }}
-                  >
-                    Simular peeking
-                  </button>
+          {isIntegrationRequired ? (
+            <IntegrationRequiredCard
+              compact
+              title="Conecte o GA4 para monitoramento sequencial"
+              description="As contagens acumuladas por variante vêm automaticamente da integração GA4 para evitar viés de entrada manual."
+              signals={['Visitantes acumulados A/B', 'Conversões acumuladas A/B']}
+              onConnect={onOpenIntegrations}
+            />
+          ) : (
+            <div className="tr-adv-split-layout">
+              {/* Coluna de dados observados (somente leitura) + parâmetros */}
+              <div className="tr-adv-card-inset">
+                <div className="tr-adv-section-head">
+                  <h4 className="tr-adv-section-title">Dados acumulados &amp; parâmetros mSPRT</h4>
+                  <IntegrationSourceBadge
+                    mode={effectiveMode}
+                    onConnectGa4={onOpenIntegrations}
+                    compact
+                  />
+                </div>
+
+                <div
+                  className="tr-int-readonly-grid"
+                  role="group"
+                  aria-label="Contagens acumuladas importadas da integração"
+                >
+                  <div className="tr-int-readonly-cell">
+                    <span className="tr-int-readonly-label">Visitantes Controle (A)</span>
+                    <strong className="tr-int-readonly-value">
+                      {formatNumberPt(seqControlVisitors)}
+                    </strong>
+                  </div>
+                  <div className="tr-int-readonly-cell">
+                    <span className="tr-int-readonly-label">Conversões Controle (A)</span>
+                    <strong className="tr-int-readonly-value">
+                      {formatNumberPt(seqControlConversions)}
+                    </strong>
+                  </div>
+                  <div className="tr-int-readonly-cell">
+                    <span className="tr-int-readonly-label">Visitantes Variante (B)</span>
+                    <strong className="tr-int-readonly-value">
+                      {formatNumberPt(seqVariantVisitors)}
+                    </strong>
+                  </div>
+                  <div className="tr-int-readonly-cell">
+                    <span className="tr-int-readonly-label">Conversões Variante (B)</span>
+                    <strong className="tr-int-readonly-value">
+                      {formatNumberPt(seqVariantConversions)}
+                    </strong>
+                  </div>
+                </div>
+
+                {controlOverflow ? (
+                  <span className="tr-adv-field-warn" role="status">
+                    Conversões do Controle A ajustadas ao limite de visitantes na avaliação.
+                  </span>
                 ) : null}
-              </div>
+                {variantOverflow ? (
+                  <span className="tr-adv-field-warn" role="status">
+                    Conversões da Variante B ajustadas ao limite de visitantes na avaliação.
+                  </span>
+                ) : null}
 
-              <div className="tr-adv-form-grid">
-                <div className="tr-adv-field">
-                  <label className="tr-adv-label" htmlFor={`${baseId}-seq-c-vis`}>
-                    Visitantes Controle (A)
-                  </label>
-                  <input
-                    id={`${baseId}-seq-c-vis`}
-                    type="number"
-                    min={0}
-                    className="tr-adv-input"
-                    value={seqControlVisitors}
-                    onChange={(e) =>
-                      setSeqControlVisitors(Math.max(0, Number(e.target.value) || 0))
-                    }
-                  />
-                </div>
+                <div className="tr-adv-form-grid">
+                  <div className="tr-adv-field">
+                    <label className="tr-adv-label" htmlFor={`${baseId}-seq-alpha`}>
+                      Nível de significância (α)
+                    </label>
+                    <select
+                      id={`${baseId}-seq-alpha`}
+                      className="tr-adv-select"
+                      value={seqAlpha}
+                      onChange={(e) => setSeqAlpha(Number(e.target.value))}
+                    >
+                      {ALPHA_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                <div className="tr-adv-field">
-                  <label className="tr-adv-label" htmlFor={`${baseId}-seq-c-conv`}>
-                    Conversões Controle (A)
-                  </label>
-                  <input
-                    id={`${baseId}-seq-c-conv`}
-                    type="number"
-                    min={0}
-                    className="tr-adv-input"
-                    value={seqControlConversions}
-                    onChange={(e) =>
-                      setSeqControlConversions(Math.max(0, Number(e.target.value) || 0))
-                    }
-                  />
-                  {controlOverflow ? (
-                    <span className="tr-adv-field-warn">
-                      Conversões ajustadas ao limite de visitantes na avaliação.
-                    </span>
-                  ) : null}
-                </div>
-
-                <div className="tr-adv-field">
-                  <label className="tr-adv-label" htmlFor={`${baseId}-seq-v-vis`}>
-                    Visitantes Variante (B)
-                  </label>
-                  <input
-                    id={`${baseId}-seq-v-vis`}
-                    type="number"
-                    min={0}
-                    className="tr-adv-input"
-                    value={seqVariantVisitors}
-                    onChange={(e) =>
-                      setSeqVariantVisitors(Math.max(0, Number(e.target.value) || 0))
-                    }
-                  />
-                </div>
-
-                <div className="tr-adv-field">
-                  <label className="tr-adv-label" htmlFor={`${baseId}-seq-v-conv`}>
-                    Conversões Variante (B)
-                  </label>
-                  <input
-                    id={`${baseId}-seq-v-conv`}
-                    type="number"
-                    min={0}
-                    className="tr-adv-input"
-                    value={seqVariantConversions}
-                    onChange={(e) =>
-                      setSeqVariantConversions(Math.max(0, Number(e.target.value) || 0))
-                    }
-                  />
-                  {variantOverflow ? (
-                    <span className="tr-adv-field-warn">
-                      Conversões ajustadas ao limite de visitantes na avaliação.
-                    </span>
-                  ) : null}
-                </div>
-
-                <div className="tr-adv-field">
-                  <label className="tr-adv-label" htmlFor={`${baseId}-seq-alpha`}>
-                    Nível de significância (α)
-                  </label>
-                  <select
-                    id={`${baseId}-seq-alpha`}
-                    className="tr-adv-select"
-                    value={seqAlpha}
-                    onChange={(e) => setSeqAlpha(Number(e.target.value))}
-                  >
-                    {ALPHA_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="tr-adv-field">
-                  <label className="tr-adv-label" htmlFor={`${baseId}-seq-tau`}>
-                    Prior de mistura (τ)
-                  </label>
-                  <input
-                    id={`${baseId}-seq-tau`}
-                    type="number"
-                    min={0.001}
-                    max={0.5}
-                    step={0.001}
-                    className="tr-adv-input"
-                    value={seqTau}
-                    onChange={(e) =>
-                      setSeqTau(
-                        Math.min(0.5, Math.max(0.001, Number(e.target.value) || 0.01))
-                      )
-                    }
-                  />
-                  <div className="tr-adv-chip-row" aria-label="Atalhos de prior tau">
-                    {TAU_PRESETS.map((preset) => (
-                      <button
-                        key={preset.value}
-                        type="button"
-                        className={`tr-adv-chip-btn ${
-                          Math.abs(seqTau - preset.value) < 0.0001 ? 'is-selected' : ''
-                        }`}
-                        onClick={() => setSeqTau(preset.value)}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
+                  <div className="tr-adv-field">
+                    <label className="tr-adv-label" htmlFor={`${baseId}-seq-tau`}>
+                      Prior de mistura (τ)
+                    </label>
+                    <input
+                      id={`${baseId}-seq-tau`}
+                      type="number"
+                      min={0.001}
+                      max={0.5}
+                      step={0.001}
+                      className="tr-adv-input"
+                      value={seqTau}
+                      onChange={(e) =>
+                        setSeqTau(
+                          Math.min(0.5, Math.max(0.001, Number(e.target.value) || 0.01))
+                        )
+                      }
+                    />
+                    <div className="tr-adv-chip-row" aria-label="Atalhos de prior tau">
+                      {TAU_PRESETS.map((preset) => (
+                        <button
+                          key={preset.value}
+                          type="button"
+                          className={`tr-adv-chip-btn ${
+                            Math.abs(seqTau - preset.value) < 0.0001 ? 'is-selected' : ''
+                          }`}
+                          onClick={() => setSeqTau(preset.value)}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
 
             {/* Coluna de resultados */}
             <div className="tr-adv-results-col">
@@ -1187,6 +1138,7 @@ export function AdvancedStatsLab({
               )}
             </div>
           </div>
+          )}
         </div>
       )}
 
@@ -1200,166 +1152,142 @@ export function AdvancedStatsLab({
           aria-labelledby={`${baseId}-tab-multivariant`}
           className="tr-adv-panel"
         >
-          {/* Barra de configuração */}
-          <div className="tr-adv-mv-toolbar">
-            <div className="tr-adv-mv-controls">
-              <div className="tr-adv-field tr-adv-field-inline">
-                <label className="tr-adv-label" htmlFor={`${baseId}-mv-alpha`}>
-                  Nível α
-                </label>
-                <select
-                  id={`${baseId}-mv-alpha`}
-                  className="tr-adv-select"
-                  value={mvAlpha}
-                  onChange={(e) => setMvAlpha(Number(e.target.value))}
-                >
-                  {ALPHA_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+          {isIntegrationRequired ? (
+            <IntegrationRequiredCard
+              compact
+              title="Conecte o GA4 para análise multi-variantes"
+              description="Os braços ativos do experimento (A/B/C/n), visitantes e conversões são sincronizados diretamente do Google Analytics 4."
+              signals={[
+                'Braços experiment_impression',
+                'Visitantes por braço',
+                'Conversões por braço',
+              ]}
+              onConnect={onOpenIntegrations}
+            />
+          ) : (
+            <>
+              <div>
+                <IntegrationSourceBadge
+                  mode={effectiveMode}
+                  onConnectGa4={onOpenIntegrations}
+                  compact
+                />
               </div>
-              <span className="tr-adv-mv-count-badge">
-                {mvArms.length} de 5 braços ativos · Soma esperada:{' '}
-                {formatPctPt(trafficSum, 1)}
-              </span>
-            </div>
 
-            <div className="tr-adv-mv-actions">
-              <button
-                type="button"
-                className="tr-adv-btn tr-adv-btn-ghost tr-adv-btn-sm"
-                onClick={() => setMvArms((prev) => rebalanceTrafficEqual(prev))}
-              >
-                Equalizar tráfego
-              </button>
-              <button
-                type="button"
-                className="tr-adv-btn tr-adv-btn-primary tr-adv-btn-sm"
-                disabled={mvArms.length >= 5}
-                onClick={handleAddArm}
-              >
-                <IconPlus size={15} />
-                Adicionar variante
-              </button>
-            </div>
-          </div>
-
-          {/* Editor de 2 a 5 braços */}
-          <div className="tr-adv-arms-grid" role="group" aria-label="Editor de braços do experimento">
-            {mvArms.map((arm, idx) => {
-              const isControl = idx === 0;
-              const armRate =
-                arm.visitors > 0 ? (Math.min(arm.visitors, arm.conversions) / arm.visitors) * 100 : 0;
-              return (
-                <div
-                  key={arm.id}
-                  className={`tr-adv-arm-card ${isControl ? 'is-control' : ''}`}
-                >
-                  <div className="tr-adv-arm-head">
-                    <span
-                      className={`tr-adv-badge ${
-                        isControl ? 'is-navy' : 'is-blue'
-                      }`}
+              {/* Barra de configuração */}
+              <div className="tr-adv-mv-toolbar">
+                <div className="tr-adv-mv-controls">
+                  <div className="tr-adv-field tr-adv-field-inline">
+                    <label className="tr-adv-label" htmlFor={`${baseId}-mv-alpha`}>
+                      Nível α
+                    </label>
+                    <select
+                      id={`${baseId}-mv-alpha`}
+                      className="tr-adv-select"
+                      value={mvAlpha}
+                      onChange={(e) => setMvAlpha(Number(e.target.value))}
                     >
-                      {isControl ? 'Controle' : `Braço ${idx + 1}`}
-                    </span>
-                    <div className="tr-adv-arm-head-right">
-                      <span className="tr-adv-arm-rate">Taxa: {formatPctPt(armRate, 2)}</span>
-                      {!isControl && mvArms.length > 2 ? (
-                        <button
-                          type="button"
-                          className="tr-adv-icon-btn"
-                          aria-label={`Remover ${arm.name}`}
-                          onClick={() => handleRemoveArm(arm.id)}
-                        >
-                          <IconTrash size={15} />
-                        </button>
-                      ) : null}
-                    </div>
+                      {ALPHA_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
                   </div>
-
-                  <div className="tr-adv-arm-fields">
-                    <div className="tr-adv-field">
-                      <label className="tr-adv-label" htmlFor={`${baseId}-arm-name-${arm.id}`}>
-                        Nome
-                      </label>
-                      <input
-                        id={`${baseId}-arm-name-${arm.id}`}
-                        type="text"
-                        maxLength={40}
-                        className="tr-adv-input"
-                        value={arm.name}
-                        onChange={(e) => handleUpdateArm(arm.id, { name: e.target.value })}
-                      />
-                    </div>
-
-                    <div className="tr-adv-arm-num-row">
-                      <div className="tr-adv-field">
-                        <label className="tr-adv-label" htmlFor={`${baseId}-arm-vis-${arm.id}`}>
-                          Visitantes
-                        </label>
-                        <input
-                          id={`${baseId}-arm-vis-${arm.id}`}
-                          type="number"
-                          min={0}
-                          className="tr-adv-input"
-                          value={arm.visitors}
-                          onChange={(e) =>
-                            handleUpdateArm(arm.id, {
-                              visitors: Math.max(0, Number(e.target.value) || 0),
-                            })
-                          }
-                        />
-                      </div>
-
-                      <div className="tr-adv-field">
-                        <label className="tr-adv-label" htmlFor={`${baseId}-arm-conv-${arm.id}`}>
-                          Conversões
-                        </label>
-                        <input
-                          id={`${baseId}-arm-conv-${arm.id}`}
-                          type="number"
-                          min={0}
-                          className="tr-adv-input"
-                          value={arm.conversions}
-                          onChange={(e) =>
-                            handleUpdateArm(arm.id, {
-                              conversions: Math.max(0, Number(e.target.value) || 0),
-                            })
-                          }
-                        />
-                      </div>
-
-                      <div className="tr-adv-field">
-                        <label className="tr-adv-label" htmlFor={`${baseId}-arm-pct-${arm.id}`}>
-                          Tráfego esp. (%)
-                        </label>
-                        <input
-                          id={`${baseId}-arm-pct-${arm.id}`}
-                          type="number"
-                          min={1}
-                          max={99}
-                          step={0.5}
-                          className="tr-adv-input"
-                          value={arm.expectedTrafficPct ?? roundNum(100 / mvArms.length, 1)}
-                          onChange={(e) =>
-                            handleUpdateArm(arm.id, {
-                              expectedTrafficPct: Math.min(
-                                99,
-                                Math.max(1, Number(e.target.value) || 1)
-                              ),
-                            })
-                          }
-                        />
-                      </div>
-                    </div>
-                  </div>
+                  <span className="tr-adv-mv-count-badge">
+                    {mvArms.length} braços ativos · Soma esperada:{' '}
+                    {formatPctPt(trafficSum, 1)}
+                  </span>
                 </div>
-              );
-            })}
-          </div>
+
+                <div className="tr-adv-mv-actions">
+                  <button
+                    type="button"
+                    className="tr-adv-btn tr-adv-btn-ghost tr-adv-btn-sm"
+                    onClick={() => setMvArms((prev) => rebalanceTrafficEqual(prev))}
+                  >
+                    Equalizar tráfego
+                  </button>
+                </div>
+              </div>
+
+              {/* Braços coletados (somente leitura) + tráfego esperado editável */}
+              <div className="tr-adv-arms-grid" role="group" aria-label="Braços do experimento">
+                {mvArms.map((arm, idx) => {
+                  const isControl = idx === 0;
+                  const armRate =
+                    arm.visitors > 0
+                      ? (Math.min(arm.visitors, arm.conversions) / arm.visitors) * 100
+                      : 0;
+                  return (
+                    <div
+                      key={arm.id}
+                      className={`tr-adv-arm-card ${isControl ? 'is-control' : ''}`}
+                    >
+                      <div className="tr-adv-arm-head">
+                        <span
+                          className={`tr-adv-badge ${
+                            isControl ? 'is-navy' : 'is-blue'
+                          }`}
+                        >
+                          {isControl ? 'Controle' : `Braço ${idx + 1}`}
+                        </span>
+                        <div className="tr-adv-arm-head-right">
+                          <span className="tr-adv-arm-rate">Taxa: {formatPctPt(armRate, 2)}</span>
+                        </div>
+                      </div>
+
+                      <div className="tr-adv-arm-fields">
+                        <div
+                          className="tr-int-readonly-grid"
+                          role="group"
+                          aria-label={`Dados observados de ${arm.name}`}
+                        >
+                          <div className="tr-int-readonly-cell">
+                            <span className="tr-int-readonly-label">Nome</span>
+                            <strong className="tr-int-readonly-value">{arm.name}</strong>
+                          </div>
+                          <div className="tr-int-readonly-cell">
+                            <span className="tr-int-readonly-label">Visitantes</span>
+                            <strong className="tr-int-readonly-value">
+                              {formatNumberPt(arm.visitors)}
+                            </strong>
+                          </div>
+                          <div className="tr-int-readonly-cell">
+                            <span className="tr-int-readonly-label">Conversões</span>
+                            <strong className="tr-int-readonly-value">
+                              {formatNumberPt(arm.conversions)}
+                            </strong>
+                          </div>
+                        </div>
+
+                        <div className="tr-adv-field">
+                          <label className="tr-adv-label" htmlFor={`${baseId}-arm-pct-${arm.id}`}>
+                            Tráfego esperado (%)
+                          </label>
+                          <input
+                            id={`${baseId}-arm-pct-${arm.id}`}
+                            type="number"
+                            min={1}
+                            max={99}
+                            step={0.5}
+                            className="tr-adv-input"
+                            value={arm.expectedTrafficPct ?? roundNum(100 / mvArms.length, 1)}
+                            onChange={(e) =>
+                              handleUpdateArm(arm.id, {
+                                expectedTrafficPct: Math.min(
+                                  99,
+                                  Math.max(1, Number(e.target.value) || 1)
+                                ),
+                              })
+                            }
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
 
           {mvError ? (
             <div className="tr-adv-error-banner" role="alert">
@@ -1569,8 +1497,10 @@ export function AdvancedStatsLab({
             <div className="tr-adv-empty-state">
               {mvLoading
                 ? 'Calculando comparações multi-variantes...'
-                : 'Configure de 2 a 5 braços para avaliar Holm, FDR e probabilidade bayesiana.'}
+                : 'Configure os parâmetros acima para avaliar Holm, FDR e probabilidade bayesiana.'}
             </div>
+          )}
+            </>
           )}
         </div>
       )}
@@ -1585,309 +1515,189 @@ export function AdvancedStatsLab({
           aria-labelledby={`${baseId}-tab-guardrails`}
           className="tr-adv-panel"
         >
-          <div className="tr-adv-split-layout">
-            {/* Inputs da métrica primária + guardrails */}
-            <div className="tr-adv-gr-inputs-col">
-              <div className="tr-adv-card-inset">
-                <h4 className="tr-adv-section-title">Métrica Primária de Sucesso</h4>
-                <div className="tr-adv-form-grid">
-                  <div className="tr-adv-field tr-adv-span-full">
-                    <label className="tr-adv-label" htmlFor={`${baseId}-gr-pri-name`}>
-                      Nome da métrica primária
-                    </label>
-                    <input
-                      id={`${baseId}-gr-pri-name`}
-                      type="text"
-                      maxLength={80}
-                      className="tr-adv-input"
-                      value={grPrimary.name}
-                      onChange={(e) =>
-                        setGrPrimary((prev) => ({ ...prev, name: e.target.value }))
-                      }
-                    />
-                  </div>
-
-                  <div className="tr-adv-field">
-                    <label className="tr-adv-label" htmlFor={`${baseId}-gr-pri-c`}>
-                      Controle A (%)
-                    </label>
-                    <input
-                      id={`${baseId}-gr-pri-c`}
-                      type="number"
-                      min={0}
-                      max={100}
-                      step={0.01}
-                      className="tr-adv-input"
-                      value={grPrimary.controlRatePct}
-                      onChange={(e) =>
-                        setGrPrimary((prev) => ({
-                          ...prev,
-                          controlRatePct: Math.max(0, Number(e.target.value) || 0),
-                        }))
-                      }
-                    />
-                  </div>
-
-                  <div className="tr-adv-field">
-                    <label className="tr-adv-label" htmlFor={`${baseId}-gr-pri-v`}>
-                      Variante B (%)
-                    </label>
-                    <input
-                      id={`${baseId}-gr-pri-v`}
-                      type="number"
-                      min={0}
-                      max={100}
-                      step={0.01}
-                      className="tr-adv-input"
-                      value={grPrimary.variantRatePct}
-                      onChange={(e) =>
-                        setGrPrimary((prev) => ({
-                          ...prev,
-                          variantRatePct: Math.max(0, Number(e.target.value) || 0),
-                        }))
-                      }
-                    />
-                  </div>
-
-                  <div className="tr-adv-field">
-                    <label className="tr-adv-label" htmlFor={`${baseId}-gr-pri-p`}>
-                      p-value primário
-                    </label>
-                    <input
-                      id={`${baseId}-gr-pri-p`}
-                      type="number"
-                      min={0}
-                      max={1}
-                      step={0.001}
-                      className="tr-adv-input"
-                      value={grPrimary.pValue}
-                      onChange={(e) =>
-                        setGrPrimary((prev) => ({
-                          ...prev,
-                          pValue: Math.min(1, Math.max(0, Number(e.target.value) || 0)),
-                        }))
-                      }
-                    />
-                  </div>
-
-                  <div className="tr-adv-field">
-                    <label className="tr-adv-label" htmlFor={`${baseId}-gr-pri-mde`}>
-                      Lift mínimo desejado (%)
-                    </label>
-                    <input
-                      id={`${baseId}-gr-pri-mde`}
-                      type="number"
-                      min={0}
-                      max={200}
-                      step={0.5}
-                      className="tr-adv-input"
-                      value={grPrimary.minDesiredLiftPct ?? 5}
-                      onChange={(e) =>
-                        setGrPrimary((prev) => ({
-                          ...prev,
-                          minDesiredLiftPct: Math.max(0, Number(e.target.value) || 0),
-                        }))
-                      }
-                    />
-                  </div>
-                </div>
+          {isIntegrationRequired ? (
+            <IntegrationRequiredCard
+              compact
+              title="Conecte o GA4 para avaliar a Matriz de Guardrails"
+              description="Os valores observados da métrica primária e das métricas de proteção (ex.: ativação, latência, erro) vêm diretamente da integração GA4 / telemetria."
+              signals={['Métrica primária A/B', 'Métricas de proteção', 'p-value observado']}
+              onConnect={onOpenIntegrations}
+            />
+          ) : (
+            <>
+              <div>
+                <IntegrationSourceBadge
+                  mode={effectiveMode}
+                  onConnectGa4={onOpenIntegrations}
+                  compact
+                />
               </div>
 
-              {/* Lista de guardrails editáveis */}
-              <div className="tr-adv-card-inset">
-                <div className="tr-adv-section-head">
-                  <h4 className="tr-adv-section-title">
-                    Métricas de Guardrail ({grGuardrails.length}/4)
-                  </h4>
-                  <button
-                    type="button"
-                    className="tr-adv-btn tr-adv-btn-primary tr-adv-btn-sm"
-                    disabled={grGuardrails.length >= 4}
-                    onClick={handleAddGuardrail}
-                  >
-                    <IconPlus size={15} />
-                    Adicionar guardrail
-                  </button>
-                </div>
+              <div className="tr-adv-split-layout">
+                {/* Dados observados (somente leitura) + governança do PO */}
+                <div className="tr-adv-gr-inputs-col">
+                  <div className="tr-adv-card-inset">
+                    <h4 className="tr-adv-section-title">Métrica Primária de Sucesso</h4>
 
-                <div className="tr-adv-gr-list">
-                  {grGuardrails.map((gr, idx) => (
-                    <div key={gr.id ?? idx} className="tr-adv-gr-editor">
-                      <div className="tr-adv-gr-editor-head">
-                        <span className="tr-adv-badge is-muted">Guardrail {idx + 1}</span>
-                        {grGuardrails.length > 1 ? (
-                          <button
-                            type="button"
-                            className="tr-adv-icon-btn"
-                            aria-label={`Remover guardrail ${gr.name}`}
-                            onClick={() => handleRemoveGuardrail(idx)}
-                          >
-                            <IconTrash size={15} />
-                          </button>
-                        ) : null}
+                    <div
+                      className="tr-int-readonly-grid"
+                      role="group"
+                      aria-label="Valores observados da métrica primária"
+                    >
+                      <div className="tr-int-readonly-cell">
+                        <span className="tr-int-readonly-label">Nome</span>
+                        <strong className="tr-int-readonly-value">{grPrimary.name}</strong>
                       </div>
-
-                      <div className="tr-adv-form-grid">
-                        <div className="tr-adv-field tr-adv-span-full">
-                          <label
-                            className="tr-adv-label"
-                            htmlFor={`${baseId}-gr-name-${idx}`}
-                          >
-                            Métrica
-                          </label>
-                          <input
-                            id={`${baseId}-gr-name-${idx}`}
-                            type="text"
-                            maxLength={80}
-                            className="tr-adv-input"
-                            value={gr.name}
-                            onChange={(e) =>
-                              handleUpdateGuardrail(idx, { name: e.target.value })
-                            }
-                          />
-                        </div>
-
-                        <div className="tr-adv-field">
-                          <label
-                            className="tr-adv-label"
-                            htmlFor={`${baseId}-gr-dir-${idx}`}
-                          >
-                            Direção saudável
-                          </label>
-                          <select
-                            id={`${baseId}-gr-dir-${idx}`}
-                            className="tr-adv-select"
-                            value={gr.direction}
-                            onChange={(e) =>
-                              handleUpdateGuardrail(idx, {
-                                direction: e.target.value as GuardrailDirection,
-                              })
-                            }
-                          >
-                            <option value="lower_is_better">Menor é melhor</option>
-                            <option value="higher_is_better">Maior é melhor</option>
-                          </select>
-                        </div>
-
-                        <div className="tr-adv-field">
-                          <label
-                            className="tr-adv-label"
-                            htmlFor={`${baseId}-gr-unit-${idx}`}
-                          >
-                            Unidade
-                          </label>
-                          <input
-                            id={`${baseId}-gr-unit-${idx}`}
-                            type="text"
-                            maxLength={10}
-                            className="tr-adv-input"
-                            value={gr.unit ?? ''}
-                            placeholder="%, ms, R$"
-                            onChange={(e) =>
-                              handleUpdateGuardrail(idx, { unit: e.target.value })
-                            }
-                          />
-                        </div>
-
-                        <div className="tr-adv-field">
-                          <label
-                            className="tr-adv-label"
-                            htmlFor={`${baseId}-gr-c-${idx}`}
-                          >
-                            Controle A
-                          </label>
-                          <input
-                            id={`${baseId}-gr-c-${idx}`}
-                            type="number"
-                            step={0.1}
-                            className="tr-adv-input"
-                            value={gr.controlValue}
-                            onChange={(e) =>
-                              handleUpdateGuardrail(idx, {
-                                controlValue: Number(e.target.value) || 0,
-                              })
-                            }
-                          />
-                        </div>
-
-                        <div className="tr-adv-field">
-                          <label
-                            className="tr-adv-label"
-                            htmlFor={`${baseId}-gr-v-${idx}`}
-                          >
-                            Variante B
-                          </label>
-                          <input
-                            id={`${baseId}-gr-v-${idx}`}
-                            type="number"
-                            step={0.1}
-                            className="tr-adv-input"
-                            value={gr.variantValue}
-                            onChange={(e) =>
-                              handleUpdateGuardrail(idx, {
-                                variantValue: Number(e.target.value) || 0,
-                              })
-                            }
-                          />
-                        </div>
-
-                        <div className="tr-adv-field">
-                          <label
-                            className="tr-adv-label"
-                            htmlFor={`${baseId}-gr-max-${idx}`}
-                          >
-                            Degradação máx. (%)
-                          </label>
-                          <input
-                            id={`${baseId}-gr-max-${idx}`}
-                            type="number"
-                            min={0.5}
-                            max={100}
-                            step={0.5}
-                            className="tr-adv-input"
-                            value={gr.maxAllowedDegradationPct}
-                            onChange={(e) =>
-                              handleUpdateGuardrail(idx, {
-                                maxAllowedDegradationPct: Math.max(
-                                  0.1,
-                                  Number(e.target.value) || 1
-                                ),
-                              })
-                            }
-                          />
-                        </div>
-
-                        <div className="tr-adv-field">
-                          <label
-                            className="tr-adv-label"
-                            htmlFor={`${baseId}-gr-p-${idx}`}
-                          >
-                            p-value (opcional)
-                          </label>
-                          <input
-                            id={`${baseId}-gr-p-${idx}`}
-                            type="number"
-                            min={0}
-                            max={1}
-                            step={0.01}
-                            className="tr-adv-input"
-                            value={gr.pValue ?? ''}
-                            onChange={(e) =>
-                              handleUpdateGuardrail(idx, {
-                                pValue:
-                                  e.target.value === ''
-                                    ? undefined
-                                    : Math.min(1, Math.max(0, Number(e.target.value) || 0)),
-                              })
-                            }
-                          />
-                        </div>
+                      <div className="tr-int-readonly-cell">
+                        <span className="tr-int-readonly-label">Controle A (%)</span>
+                        <strong className="tr-int-readonly-value">
+                          {formatPctPt(grPrimary.controlRatePct, 2)}
+                        </strong>
+                      </div>
+                      <div className="tr-int-readonly-cell">
+                        <span className="tr-int-readonly-label">Variante B (%)</span>
+                        <strong className="tr-int-readonly-value">
+                          {formatPctPt(grPrimary.variantRatePct, 2)}
+                        </strong>
+                      </div>
+                      <div className="tr-int-readonly-cell">
+                        <span className="tr-int-readonly-label">p-value primário</span>
+                        <strong className="tr-int-readonly-value">
+                          {formatPValuePt(grPrimary.pValue)}
+                        </strong>
                       </div>
                     </div>
-                  ))}
+
+                    <div className="tr-adv-form-grid">
+                      <div className="tr-adv-field tr-adv-span-full">
+                        <label className="tr-adv-label" htmlFor={`${baseId}-gr-pri-mde`}>
+                          Lift mínimo desejado (%)
+                        </label>
+                        <input
+                          id={`${baseId}-gr-pri-mde`}
+                          type="number"
+                          min={0}
+                          max={200}
+                          step={0.5}
+                          className="tr-adv-input"
+                          value={grPrimary.minDesiredLiftPct ?? 5}
+                          onChange={(e) =>
+                            setGrPrimary((prev) => ({
+                              ...prev,
+                              minDesiredLiftPct: Math.max(0, Number(e.target.value) || 0),
+                            }))
+                          }
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Lista de guardrails observados + parâmetros de governança editáveis */}
+                  <div className="tr-adv-card-inset">
+                    <div className="tr-adv-section-head">
+                      <h4 className="tr-adv-section-title">
+                        Métricas de Guardrail ({grGuardrails.length})
+                      </h4>
+                    </div>
+
+                    <div className="tr-adv-gr-list">
+                      {grGuardrails.map((gr, idx) => (
+                        <div key={gr.id ?? idx} className="tr-adv-gr-editor">
+                          <div className="tr-adv-gr-editor-head">
+                            <span className="tr-adv-badge is-muted">Guardrail {idx + 1}</span>
+                          </div>
+
+                          <div
+                            className="tr-int-readonly-grid"
+                            role="group"
+                            aria-label={`Valores observados do guardrail ${gr.name}`}
+                          >
+                            <div className="tr-int-readonly-cell">
+                              <span className="tr-int-readonly-label">Métrica</span>
+                              <strong className="tr-int-readonly-value">{gr.name}</strong>
+                            </div>
+                            <div className="tr-int-readonly-cell">
+                              <span className="tr-int-readonly-label">Unidade</span>
+                              <strong className="tr-int-readonly-value">
+                                {gr.unit || '—'}
+                              </strong>
+                            </div>
+                            <div className="tr-int-readonly-cell">
+                              <span className="tr-int-readonly-label">Controle A</span>
+                              <strong className="tr-int-readonly-value">
+                                {formatDecimalPt(gr.controlValue, 2)}
+                                {gr.unit ? ` ${gr.unit}` : ''}
+                              </strong>
+                            </div>
+                            <div className="tr-int-readonly-cell">
+                              <span className="tr-int-readonly-label">Variante B</span>
+                              <strong className="tr-int-readonly-value">
+                                {formatDecimalPt(gr.variantValue, 2)}
+                                {gr.unit ? ` ${gr.unit}` : ''}
+                              </strong>
+                            </div>
+                            <div className="tr-int-readonly-cell">
+                              <span className="tr-int-readonly-label">p-value observado</span>
+                              <strong className="tr-int-readonly-value">
+                                {gr.pValue !== undefined ? formatPValuePt(gr.pValue) : '—'}
+                              </strong>
+                            </div>
+                          </div>
+
+                          <div className="tr-adv-form-grid">
+                            <div className="tr-adv-field">
+                              <label
+                                className="tr-adv-label"
+                                htmlFor={`${baseId}-gr-dir-${idx}`}
+                              >
+                                Direção saudável
+                              </label>
+                              <select
+                                id={`${baseId}-gr-dir-${idx}`}
+                                className="tr-adv-select"
+                                value={gr.direction}
+                                onChange={(e) =>
+                                  handleUpdateGuardrail(idx, {
+                                    direction: e.target.value as GuardrailDirection,
+                                  })
+                                }
+                              >
+                                <option value="lower_is_better">Menor é melhor</option>
+                                <option value="higher_is_better">Maior é melhor</option>
+                              </select>
+                            </div>
+
+                            <div className="tr-adv-field">
+                              <label
+                                className="tr-adv-label"
+                                htmlFor={`${baseId}-gr-max-${idx}`}
+                              >
+                                Degradação máx. (%)
+                              </label>
+                              <input
+                                id={`${baseId}-gr-max-${idx}`}
+                                type="number"
+                                min={0.5}
+                                max={100}
+                                step={0.5}
+                                className="tr-adv-input"
+                                value={gr.maxAllowedDegradationPct}
+                                onChange={(e) =>
+                                  handleUpdateGuardrail(idx, {
+                                    maxAllowedDegradationPct: Math.max(
+                                      0.1,
+                                      Number(e.target.value) || 1
+                                    ),
+                                  })
+                                }
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </div>
 
             {/* Coluna de decisão executiva */}
             <div className="tr-adv-results-col">
@@ -2036,11 +1846,13 @@ export function AdvancedStatsLab({
                 <div className="tr-adv-empty-state">
                   {grLoading
                     ? 'Avaliando matriz de guardrails...'
-                    : 'Preencha a métrica primária e os guardrails para receber a recomendação.'}
+                    : 'Ajuste os parâmetros de governança para atualizar a recomendação.'}
                 </div>
               )}
             </div>
           </div>
+            </>
+          )}
         </div>
       )}
     </section>
