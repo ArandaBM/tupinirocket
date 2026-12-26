@@ -32,7 +32,9 @@ import {
   FUNNEL_STAGE_LABELS,
   type AiConfigSession,
   type AiRecommendationResponse,
+  type BigQuerySqlQueryId,
   type BusinessGoal,
+  type ExecutiveReportSimulation,
   type ExperimentProposal,
   type FunnelStage,
   type Ga4ConfigSession,
@@ -67,6 +69,15 @@ const IntegrationsDrawer = lazy(() =>
 );
 const GtmExportModal = lazy(() =>
   import('./components/GtmExportModal').then((m) => ({ default: m.GtmExportModal }))
+);
+const BigQuerySqlModal = lazy(() =>
+  import('./components/BigQuerySqlModal').then((m) => ({ default: m.BigQuerySqlModal }))
+);
+const SplitTestModal = lazy(() =>
+  import('./components/SplitTestModal').then((m) => ({ default: m.SplitTestModal }))
+);
+const ExecutiveReportModal = lazy(() =>
+  import('./components/ExecutiveReportModal').then((m) => ({ default: m.ExecutiveReportModal }))
 );
 
 const TAXONOMY_EVENT_NAME_REGEX = /^[a-z][a-z0-9_]{1,39}$/;
@@ -545,6 +556,13 @@ export function App() {
   const [integrationsOpen, setIntegrationsOpen] = useState(false);
   const [gtmModalOpen, setGtmModalOpen] = useState(false);
   const [gtmModalMounted, setGtmModalMounted] = useState(false);
+  const [bqModalOpen, setBqModalOpen] = useState(false);
+  const [bqModalMounted, setBqModalMounted] = useState(false);
+  const [bqInitialQueryId, setBqInitialQueryId] = useState<BigQuerySqlQueryId>('funnel_sessions');
+  const [bqActiveExperimentId, setBqActiveExperimentId] = useState<string | null>(null);
+  const [splitTestExperiment, setSplitTestExperiment] = useState<ExperimentProposal | null>(null);
+  const [execReportOpen, setExecReportOpen] = useState(false);
+  const [execReportSim, setExecReportSim] = useState<ExecutiveReportSimulation | null>(null);
 
   // Autenticação e estado de preview embutido
   const [user, setUser] = useState<User | null>(null);
@@ -743,6 +761,25 @@ export function App() {
   const openGtmExport = useCallback(() => {
     setGtmModalMounted(true);
     setGtmModalOpen(true);
+  }, []);
+
+  const openBigQuerySql = useCallback(
+    (initialQueryId: BigQuerySqlQueryId = 'funnel_sessions', expId: string | null = null) => {
+      setBqInitialQueryId(initialQueryId);
+      setBqActiveExperimentId(expId);
+      setBqModalMounted(true);
+      setBqModalOpen(true);
+    },
+    []
+  );
+
+  const openSplitTest = useCallback((exp: ExperimentProposal) => {
+    setSplitTestExperiment(exp);
+  }, []);
+
+  const openExecutiveReport = useCallback((sim: ExecutiveReportSimulation) => {
+    setExecReportSim(sim);
+    setExecReportOpen(true);
   }, []);
 
   const handleImportUndocumentedEvent = useCallback(
@@ -1521,6 +1558,7 @@ export function App() {
               onGenerateAi={handleGenerateAi}
               onOpenSnippet={(ev) => setSnippetEvent(ev)}
               onOpenGtmExport={openGtmExport}
+              onOpenBigQuerySql={() => openBigQuerySql('funnel_sessions')}
               onSaveEvent={handleSaveEvent}
               onChangeEventStatus={handleChangeEventStatus}
               onDeleteEvent={handleDeleteEvent}
@@ -1552,6 +1590,8 @@ export function App() {
               onSaveExperiment={handleSaveExperiment}
               onDeleteExperiment={handleDeleteExperiment}
               onCreateBlankExperiment={handleCreateBlankExperiment}
+              onOpenSplitTest={openSplitTest}
+              onOpenBigQuerySql={(expId) => openBigQuerySql('ab_experiment_results', expId)}
               onNotify={notify}
             />
           </Suspense>
@@ -1576,6 +1616,8 @@ export function App() {
                 setActivePillar('experimentar');
               }}
               onOpenGtmExport={openGtmExport}
+              onOpenBigQuerySql={() => openBigQuerySql('funnel_sessions')}
+              onOpenExecutiveReport={openExecutiveReport}
               onNotify={notify}
             />
           </Suspense>
@@ -1642,6 +1684,79 @@ export function App() {
             events={activeEvents}
             onExported={(filename, count) =>
               notify(`Container GTM exportado (${count} tags): ${filename}`, 'success')
+            }
+          />
+        </Suspense>
+      ) : null}
+
+      {bqModalMounted ? (
+        <Suspense fallback={null}>
+          <BigQuerySqlModal
+            isOpen={bqModalOpen}
+            onClose={() => setBqModalOpen(false)}
+            project={activeProject}
+            ga4PropertyId={ga4Config.propertyId || activeProject.ga4PropertyId}
+            pagePath={ga4Config.pagePath || activeGa4.pagePath}
+            events={activeEvents}
+            experiments={activeExperiments}
+            activeExperiment={
+              activeExperiments.find(
+                (e) => e.id === (bqActiveExperimentId ?? activeExperimentId)
+              ) ??
+              activeExperiments[0] ??
+              null
+            }
+            initialQueryId={bqInitialQueryId}
+            onExported={(filename, queryCount) =>
+              notify(
+                queryCount > 1
+                  ? `Pacote BigQuery SQL exportado (${queryCount} consultas): ${filename}`
+                  : `Consulta BigQuery SQL exportada: ${filename}`,
+                'success'
+              )
+            }
+          />
+        </Suspense>
+      ) : null}
+
+      {splitTestExperiment ? (
+        <Suspense fallback={null}>
+          <SplitTestModal
+            isOpen={Boolean(splitTestExperiment)}
+            onClose={() => setSplitTestExperiment(null)}
+            projectName={activeProject.name}
+            pageUrl={activeProject.url}
+            experiment={splitTestExperiment}
+            events={activeEvents}
+            onExported={(filename, experimentKey) =>
+              notify(
+                `Código Split-Test A/B exportado (${experimentKey}): ${filename}`,
+                'success'
+              )
+            }
+          />
+        </Suspense>
+      ) : null}
+
+      {execReportOpen && execReportSim ? (
+        <Suspense fallback={null}>
+          <ExecutiveReportModal
+            isOpen={execReportOpen}
+            onClose={() => setExecReportOpen(false)}
+            project={activeProject}
+            audit={activeAudit}
+            ga4={activeGa4}
+            taxonomy={taxonomyResult}
+            events={activeEvents}
+            experiments={activeExperiments}
+            simulation={execReportSim}
+            onExported={(mode, filename) =>
+              notify(
+                mode === 'print'
+                  ? 'Impressão / exportação PDF do Relatório Executivo aberta.'
+                  : `Relatório Executivo HTML exportado: ${filename ?? 'relatorio-executivo.html'}`,
+                'success'
+              )
             }
           />
         </Suspense>

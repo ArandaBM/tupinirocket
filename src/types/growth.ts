@@ -320,6 +320,90 @@ export interface TaxonomyAuditResult {
   recommendations: string[];
 }
 
+export type BigQuerySqlQueryId =
+  | 'funnel_sessions'
+  | 'events_flat_unnest'
+  | 'ab_experiment_results'
+  | 'telemetry_qa_health';
+
+export interface BigQuerySqlRequest {
+  projectName?: string;
+  gcpProjectId?: string;
+  datasetId?: string;
+  propertyId?: string;
+  pagePath?: string;
+  lookbackDays?: number;
+  events?: TrackingEventProposal[];
+  experiment?: Partial<ExperimentProposal>;
+  experiments?: Partial<ExperimentProposal>[];
+}
+
+export interface BigQuerySqlQueryItem {
+  id: BigQuerySqlQueryId;
+  title: string;
+  filename: string;
+  description: string;
+  highlights: string[];
+  sql: string;
+}
+
+export interface BigQuerySqlResponse {
+  bundleFilename: string;
+  tableRef: string;
+  lookbackDays: number;
+  experimentId: string;
+  conversionEventName: string;
+  eventCount: number;
+  parameterCount: number;
+  queries: BigQuerySqlQueryItem[];
+  combinedSql: string;
+  warnings: string[];
+}
+
+export interface SplitTestSnippetRequest {
+  projectName?: string;
+  pageUrl?: string;
+  experiment?: Partial<ExperimentProposal>;
+  experimentKey?: string;
+  cssSelector?: string;
+  trafficSplitVariantPct?: number;
+  cookieDays?: number;
+  conversionEvent?: string;
+  includeAntiFlicker?: boolean;
+}
+
+export interface SplitTestSnippetResponse {
+  experimentKey: string;
+  cookieName: string;
+  cssSelector: string;
+  trafficSplitControlPct: number;
+  trafficSplitVariantPct: number;
+  cookieDays: number;
+  conversionEvent: string;
+  previewUrls: {
+    control: string;
+    variant: string;
+    reset: string;
+  };
+  standaloneScript: string;
+  gtmCustomHtml: string;
+  qaChecklist: string[];
+  warnings: string[];
+  filename: string;
+}
+
+export interface ExecutiveReportSimulation {
+  visitors: number;
+  baseRate: number;
+  liftPct: number;
+  ticket: number;
+  currentRevenue: number;
+  projectedRevenue: number;
+  incrementalMonthly: number;
+  incrementalAnnual: number;
+  extraConversions: number;
+}
+
 export interface AiConfigSession {
   provider: AiProvider;
   apiKey: string;

@@ -1,6 +1,8 @@
 import type {
   AiConfigSession,
   AiRecommendationResponse,
+  BigQuerySqlRequest,
+  BigQuerySqlResponse,
   BusinessGoal,
   Ga4ConfigSession,
   Ga4ExistingEvent,
@@ -9,6 +11,8 @@ import type {
   GtmExportResponse,
   PageAuditResult,
   ProjectRecord,
+  SplitTestSnippetRequest,
+  SplitTestSnippetResponse,
   TaxonomyAuditResult,
   TrackingEventProposal,
 } from '../types/growth';
@@ -196,5 +200,19 @@ export async function auditGa4Taxonomy(
   signal?: AbortSignal
 ): Promise<TaxonomyAuditResult> {
   return postJson<TaxonomyAuditResult>('/api/ga4/taxonomy', payload, undefined, signal);
+}
+
+export async function generateBigQuerySql(
+  payload: BigQuerySqlRequest,
+  signal?: AbortSignal
+): Promise<BigQuerySqlResponse> {
+  return postJson<BigQuerySqlResponse>('/api/bigquery/sql', payload, undefined, signal);
+}
+
+export async function generateSplitTestSnippet(
+  payload: SplitTestSnippetRequest,
+  signal?: AbortSignal
+): Promise<SplitTestSnippetResponse> {
+  return postJson<SplitTestSnippetResponse>('/api/experiments/snippet', payload, undefined, signal);
 }
 
