@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import {
   EXPERIMENT_STATUS_LABELS,
   FUNNEL_STAGE_LABELS,
   GOAL_LABELS,
   PRIORITY_LABELS,
+  type AuditSnapshotRecord,
   type ExperimentProposal,
   type ExecutiveReportSimulation,
   type Ga4ReportResult,
@@ -18,7 +19,12 @@ import {
   IconDatabase,
   IconDownload,
   IconPrinter,
+  IconShare,
 } from './BrandIcons';
+
+const EvolutionTimelineCard = lazy(() =>
+  import('./EvolutionTimelineCard').then((m) => ({ default: m.EvolutionTimelineCard }))
+);
 
 export interface CrescerViewProps {
   project: ProjectRecord;
@@ -26,10 +32,16 @@ export interface CrescerViewProps {
   ga4: Ga4ReportResult;
   events: TrackingEventProposal[];
   experiments: ExperimentProposal[];
+  snapshots?: AuditSnapshotRecord[];
+  taxonomyMaturityScore?: number;
+  isSavingSnapshot?: boolean;
+  onCaptureSnapshot?: (label: string) => Promise<void> | void;
+  onDeleteSnapshot?: (id: string) => Promise<void> | void;
   onOpenExperiment: (experimentId: string) => void;
   onOpenGtmExport?: () => void;
   onOpenBigQuerySql?: () => void;
   onOpenExecutiveReport?: (simulation: ExecutiveReportSimulation) => void;
+  onOpenShareReport?: (simulation: ExecutiveReportSimulation) => void;
   onNotify: (message: string, tone?: 'success' | 'info' | 'error') => void;
 }
 
@@ -74,10 +86,16 @@ export function CrescerView({
   ga4,
   events,
   experiments,
+  snapshots,
+  taxonomyMaturityScore,
+  isSavingSnapshot = false,
+  onCaptureSnapshot,
+  onDeleteSnapshot,
   onOpenExperiment,
   onOpenGtmExport,
   onOpenBigQuerySql,
   onOpenExecutiveReport,
+  onOpenShareReport,
   onNotify,
 }: CrescerViewProps) {
   const [simVisitors, setSimVisitors] = useState(Math.max(1000, project.monthlyVisitors));
@@ -294,6 +312,16 @@ export function CrescerView({
         </div>
 
         <div className="tr-view-actions">
+          {onOpenShareReport ? (
+            <button
+              type="button"
+              className="tr-btn tr-btn-ghost"
+              onClick={() => onOpenShareReport(reportSimulation)}
+            >
+              <IconShare size={15} />
+              Compartilhar Case
+            </button>
+          ) : null}
           <button
             type="button"
             className="tr-btn tr-btn-gold"
@@ -477,6 +505,28 @@ export function CrescerView({
           </div>
         </div>
       </article>
+
+      {/* Evolução Histórica (Antes → Agora) */}
+      {snapshots && onCaptureSnapshot ? (
+        <Suspense
+          fallback={
+            <div className="tr-card tr-loading-card" role="status">
+              Carregando linha do tempo de evolução...
+            </div>
+          }
+        >
+          <EvolutionTimelineCard
+            projectName={project.name}
+            snapshots={snapshots}
+            currentAuditScore={audit.auditScore}
+            currentMaturityScore={taxonomyMaturityScore ?? Math.round(audit.auditScore)}
+            currentConversionRate={ga4.conversionRate || project.baselineConversionRate}
+            isSavingSnapshot={isSavingSnapshot}
+            onCaptureSnapshot={onCaptureSnapshot}
+            onDeleteSnapshot={onDeleteSnapshot}
+          />
+        </Suspense>
+      ) : null}
 
       {/* Exportações */}
       <article className="tr-card">

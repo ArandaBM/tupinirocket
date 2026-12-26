@@ -16,7 +16,7 @@ rules_version = '2';
 //   createdAt: timestamp (required, immutable, == request.time on create)
 //   updatedAt: timestamp (required, == request.time on create/update)
 //
-// Collection trackingEvents (ID: auto-generated) ->
+// Collection trackingEvents (ID: ^[a-zA-Z0-9_-]{1,120}$) ->
 //   ownerId: string (required, immutable, == request.auth.uid, size 1..128)
 //   projectId: string (required, immutable, existing /projects/{projectId} owned by caller, size 1..120)
 //   eventName: string (required, snake_case ^[a-z][a-z0-9_]{1,39}$)
@@ -29,7 +29,7 @@ rules_version = '2';
 //   createdAt: timestamp (required, immutable, == request.time on create)
 //   updatedAt: timestamp (required, == request.time on create/update)
 //
-// Collection experiments (ID: auto-generated) ->
+// Collection experiments (ID: ^[a-zA-Z0-9_-]{1,120}$) ->
 //   ownerId: string (required, immutable, == request.auth.uid, size 1..128)
 //   projectId: string (required, immutable, existing /projects/{projectId} owned by caller, size 1..120)
 //   title: string (required, size 1..160)
@@ -53,6 +53,34 @@ rules_version = '2';
 //   createdAt: timestamp (required, immutable, == request.time on create)
 //   updatedAt: timestamp (required, == request.time on create/update)
 //
+// Collection auditSnapshots (ID: ^[a-zA-Z0-9_-]{1,120}$, immutable) ->
+//   ownerId: string (required, immutable, == request.auth.uid, size 1..128)
+//   projectId: string (required, immutable, existing /projects/{projectId} owned by caller, size 1..120)
+//   label: string (required, size 1..100)
+//   auditScore: int (required, 0..100)
+//   maturityScore: int (required, 0..100)
+//   conversionRate: number (required, 0..100)
+//   implementedEventsCount: int (required, 0..500, <= totalEventsCount)
+//   totalEventsCount: int (required, 0..500)
+//   createdAt: timestamp (required, immutable, == request.time on create)
+//
+// Collection sharedReports (ID: ^[a-zA-Z0-9]{20,40}$, estritamente privada do dono) ->
+//   ownerId: string (required, immutable, == request.auth.uid, size 1..128)
+//   projectId: string (required, immutable, existing /projects/{projectId} owned by caller, size 1..120)
+//   title: string (required, size 1..140)
+//   isPublic: bool (required)
+//   createdAt: timestamp (required, immutable, == request.time on create)
+//   updatedAt: timestamp (required, == request.time on create/update)
+//   (SEM payloadJson — metadados de controle exclusivos do proprietário)
+//
+// Collection publicReports (ID: ^[a-zA-Z0-9]{20,40}$, projeção pública sanitizada) ->
+//   title: string (required, size 1..140)
+//   isPublic: bool (required)
+//   payloadJson: string (required, 2..45000 caracteres, objeto JSON ^\{.*\}$ sem PII/segredos)
+//   createdAt: timestamp (required, immutable, == request.time on create)
+//   updatedAt: timestamp (required, == request.time on create/update)
+//   (Omite ownerId e projectId para impedir correlação de identidade/projeto na leitura pública)
+//
 // Access Matrix:
 // Collection projects ->
 //   get/delete: owner only (resource != null && resource.data.get('ownerId', '') == request.auth.uid)
@@ -65,18 +93,42 @@ rules_version = '2';
 // Collection trackingEvents ->
 //   get/delete: owner only (resource != null && resource.data.get('ownerId', '') == request.auth.uid)
 //   list: owner only (resource.data.ownerId == request.auth.uid, aligned with where('ownerId', '==', uid))
-//   create: authenticated owner; schema checked before exists()+get() verifying parent project ownership
+//   create: authenticated owner with valid eventId pattern; schema checked before exists()+get() verifying parent project ownership
 //   update: owner only; mutable: eventName, funnelStage, priority, trigger, rationale,
 //           parametersJson, status, updatedAt (immutable: ownerId, projectId, createdAt)
 //
 // Collection experiments ->
 //   get/delete: owner only (resource != null && resource.data.get('ownerId', '') == request.auth.uid)
 //   list: owner only (resource.data.ownerId == request.auth.uid, aligned with where('ownerId', '==', uid))
-//   create: authenticated owner; schema checked before exists()+get() verifying parent project ownership
+//   create: authenticated owner with valid experimentId pattern; schema checked before exists()+get() verifying parent project ownership
 //   update: owner only; mutable: title, hypothesis, elementTarget, controlCopy, variantCopy,
 //           primaryMetric, guardrailMetric, impact, confidence, ease, iceScore, expectedLiftPct,
 //           status, controlVisitors, controlConversions, variantVisitors, variantConversions,
 //           learningNote, updatedAt (immutable: ownerId, projectId, createdAt)
+//
+// Collection auditSnapshots ->
+//   get/delete: owner only (resource != null && resource.data.get('ownerId', '') == request.auth.uid)
+//   list: owner only (resource.data.ownerId == request.auth.uid, aligned with where('ownerId', '==', uid))
+//   create: authenticated owner with valid snapshotId pattern; schema checked before exists()+get() verifying parent project ownership;
+//           createdAt == request.time
+//   update: denied (immutable historical snapshots)
+//
+// Collection sharedReports (privada do dono, zero leitura pública) ->
+//   get/delete: owner only (resource != null && resource.data.get('ownerId', '') == request.auth.uid)
+//   list: owner only (resource.data.ownerId == request.auth.uid, aligned with where('ownerId', '==', uid))
+//   create: authenticated owner with valid shareSlug (^[a-zA-Z0-9]{20,40}$); schema checked before
+//           exists()+get() verifying parent project ownership; createdAt == updatedAt == request.time
+//   update: owner only; mutable: title, isPublic, updatedAt
+//           (immutable: ownerId, projectId, createdAt); updatedAt == request.time
+//
+// Collection publicReports (projeção pública sem ownerId e sem projectId) ->
+//   get: public ONLY when isValidShareSlug(shareSlug) && resource != null && resource.data.get('isPublic', false) == true
+//   list: denied (false)
+//   create: authenticated caller with valid shareSlug; schema checked (payloadJson 2..45000 chars, objeto JSON);
+//           createdAt == updatedAt == request.time; existsAfter()+getAfter() verifying /sharedReports/{shareSlug} pertence ao caller
+//   update: authenticated caller with valid shareSlug; createdAt immutable; updatedAt == request.time;
+//           schema checked; exists()+get() verifying /sharedReports/{shareSlug} pertence ao caller
+//   delete: authenticated caller with valid shareSlug; exists()+get() verifying /sharedReports/{shareSlug} pertence ao caller
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -116,6 +168,10 @@ service cloud.firestore {
 
     function isValidProjectId(id) {
       return isBoundedString(id, 1, 120) && id.matches("^[a-zA-Z0-9_-]+$");
+    }
+
+    function isValidShareSlug(slug) {
+      return isBoundedString(slug, 20, 40) && slug.matches("^[a-zA-Z0-9]+$");
     }
 
     function isValidUrl(url) {
@@ -316,6 +372,89 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAuditSnapshot(data) {
+      return hasRequiredFields(data, [
+          'ownerId',
+          'projectId',
+          'label',
+          'auditScore',
+          'maturityScore',
+          'conversionRate',
+          'implementedEventsCount',
+          'totalEventsCount',
+          'createdAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'ownerId',
+          'projectId',
+          'label',
+          'auditScore',
+          'maturityScore',
+          'conversionRate',
+          'implementedEventsCount',
+          'totalEventsCount',
+          'createdAt'
+        ])
+        && isBoundedString(data.ownerId, 1, 128)
+        && isValidProjectId(data.projectId)
+        && isBoundedString(data.label, 1, 100)
+        && isBoundedInt(data.auditScore, 0, 100)
+        && isBoundedInt(data.maturityScore, 0, 100)
+        && isBoundedNumber(data.conversionRate, 0, 100)
+        && isBoundedInt(data.implementedEventsCount, 0, 500)
+        && isBoundedInt(data.totalEventsCount, 0, 500)
+        && data.implementedEventsCount <= data.totalEventsCount
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSharedReportMeta(data) {
+      return hasRequiredFields(data, [
+          'ownerId',
+          'projectId',
+          'title',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'ownerId',
+          'projectId',
+          'title',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isBoundedString(data.ownerId, 1, 128)
+        && isValidProjectId(data.projectId)
+        && isBoundedString(data.title, 1, 140)
+        && data.isPublic is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicReport(data) {
+      return hasRequiredFields(data, [
+          'title',
+          'isPublic',
+          'payloadJson',
+          'createdAt',
+          'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'title',
+          'isPublic',
+          'payloadJson',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isBoundedString(data.title, 1, 140)
+        && data.isPublic is bool
+        && isBoundedString(data.payloadJson, 2, 45000)
+        && data.payloadJson.matches("(?s)^\\{.*\\}$")
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     match /projects/{projectId} {
       allow get, delete: if isOwnerResource();
       allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
@@ -335,6 +474,7 @@ service cloud.firestore {
       allow get, delete: if isOwnerResource();
       allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
       allow create: if isAuthenticated()
+        && isValidProjectId(eventId)
         && request.resource.data.get('ownerId', '') == request.auth.uid
         && request.resource.data.get('createdAt', null) == request.time
         && request.resource.data.get('updatedAt', null) == request.time
@@ -350,6 +490,7 @@ service cloud.firestore {
       allow get, delete: if isOwnerResource();
       allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
       allow create: if isAuthenticated()
+        && isValidProjectId(experimentId)
         && request.resource.data.get('ownerId', '') == request.auth.uid
         && request.resource.data.get('createdAt', null) == request.time
         && request.resource.data.get('updatedAt', null) == request.time
@@ -359,6 +500,59 @@ service cloud.firestore {
         && areImmutableFieldsUnchanged(['ownerId', 'projectId', 'createdAt'])
         && request.resource.data.get('updatedAt', null) == request.time
         && isValidExperiment(request.resource.data);
+    }
+
+    match /auditSnapshots/{snapshotId} {
+      allow get, delete: if isOwnerResource();
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && isValidProjectId(snapshotId)
+        && request.resource.data.get('ownerId', '') == request.auth.uid
+        && request.resource.data.get('createdAt', null) == request.time
+        && isValidAuditSnapshot(request.resource.data)
+        && isValidParentProjectOwnedByCaller(request.resource.data.projectId);
+      allow update: if false;
+    }
+
+    match /sharedReports/{shareSlug} {
+      allow get, delete: if isOwnerResource();
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && isValidShareSlug(shareSlug)
+        && request.resource.data.get('ownerId', '') == request.auth.uid
+        && request.resource.data.get('createdAt', null) == request.time
+        && request.resource.data.get('updatedAt', null) == request.time
+        && isValidSharedReportMeta(request.resource.data)
+        && isValidParentProjectOwnedByCaller(request.resource.data.projectId);
+      allow update: if isOwnerResource()
+        && areImmutableFieldsUnchanged(['ownerId', 'projectId', 'createdAt'])
+        && request.resource.data.get('updatedAt', null) == request.time
+        && isValidSharedReportMeta(request.resource.data);
+    }
+
+    match /publicReports/{shareSlug} {
+      allow get: if isValidShareSlug(shareSlug)
+        && resource != null
+        && resource.data.get('isPublic', false) == true;
+      allow list: if false;
+      allow create: if isAuthenticated()
+        && isValidShareSlug(shareSlug)
+        && request.resource.data.get('createdAt', null) == request.time
+        && request.resource.data.get('updatedAt', null) == request.time
+        && isValidPublicReport(request.resource.data)
+        && existsAfter(/databases/$(database)/documents/sharedReports/$(shareSlug))
+        && getAfter(/databases/$(database)/documents/sharedReports/$(shareSlug)).data.get('ownerId', '') == request.auth.uid;
+      allow update: if isAuthenticated()
+        && isValidShareSlug(shareSlug)
+        && areImmutableFieldsUnchanged(['createdAt'])
+        && request.resource.data.get('updatedAt', null) == request.time
+        && isValidPublicReport(request.resource.data)
+        && exists(/databases/$(database)/documents/sharedReports/$(shareSlug))
+        && get(/databases/$(database)/documents/sharedReports/$(shareSlug)).data.get('ownerId', '') == request.auth.uid;
+      allow delete: if isAuthenticated()
+        && isValidShareSlug(shareSlug)
+        && exists(/databases/$(database)/documents/sharedReports/$(shareSlug))
+        && get(/databases/$(database)/documents/sharedReports/$(shareSlug)).data.get('ownerId', '') == request.auth.uid;
     }
 
     match /{document=**} {

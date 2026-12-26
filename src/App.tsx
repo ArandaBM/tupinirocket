@@ -3,6 +3,12 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import { DEMO_SCENARIOS, getDemoScenarioById } from './data/demoScenarios';
 import {
   auditGa4Taxonomy,
+  compareCompetitorUrls,
+  evaluateGuardrailStats,
+  evaluateMultiVariantStats,
+  evaluateSequentialStats,
+  fetchGa4Properties,
+  generateCopyLabVariations,
   requestAiRecommendations,
   requestGa4Report,
   requestPageAudit,
@@ -29,11 +35,24 @@ import {
   updateTrackingEventStatus,
 } from './lib/firestore';
 import {
+  buildDemoSnapshotsForProject,
+  createSharedReport,
+  deleteAuditSnapshot,
+  revokeSharedReport,
+  sanitizeSharedReportPayload,
+  saveAuditSnapshot,
+  subscribeAuditSnapshots,
+  subscribeUserSharedReports,
+} from './lib/pack6Firestore';
+import {
   FUNNEL_STAGE_LABELS,
   type AiConfigSession,
   type AiRecommendationResponse,
+  type AuditSnapshotRecord,
   type BigQuerySqlQueryId,
   type BusinessGoal,
+  type CompetitiveGapHypothesis,
+  type CopyLabRequest,
   type ExecutiveReportSimulation,
   type ExperimentProposal,
   type FunnelStage,
@@ -42,6 +61,8 @@ import {
   type PageAuditResult,
   type PillarId,
   type ProjectRecord,
+  type SharedReportPayload,
+  type SharedReportRecord,
   type TaxonomyAuditResult,
   type TaxonomyEventItem,
   type TaxonomyItemStatus,
@@ -78,6 +99,15 @@ const SplitTestModal = lazy(() =>
 );
 const ExecutiveReportModal = lazy(() =>
   import('./components/ExecutiveReportModal').then((m) => ({ default: m.ExecutiveReportModal }))
+);
+const CopyLabModal = lazy(() =>
+  import('./components/CopyLabModal').then((m) => ({ default: m.CopyLabModal }))
+);
+const ShareReportModal = lazy(() =>
+  import('./components/ShareReportModal').then((m) => ({ default: m.ShareReportModal }))
+);
+const SharedReportView = lazy(() =>
+  import('./components/SharedReportView').then((m) => ({ default: m.SharedReportView }))
 );
 
 const TAXONOMY_EVENT_NAME_REGEX = /^[a-z][a-z0-9_]{1,39}$/;
@@ -547,8 +577,40 @@ function buildDemoMaps() {
   return { audits, ga4Reports, events, experiments, aiMetas };
 }
 
+function buildDefaultSimulation(project: ProjectRecord): ExecutiveReportSimulation {
+  const visitors = Math.max(1000, project.monthlyVisitors);
+  const baseRate = Math.max(0.1, project.baselineConversionRate);
+  const liftPct = 15;
+  const ticket = Math.max(10, project.avgOrderValue);
+  const currentConversions = visitors * (baseRate / 100);
+  const projectedConversions = visitors * ((baseRate * (1 + liftPct / 100)) / 100);
+  const extraConversions = Math.max(0, projectedConversions - currentConversions);
+  const currentRevenue = currentConversions * ticket;
+  const projectedRevenue = projectedConversions * ticket;
+  const incrementalMonthly = Math.max(0, projectedRevenue - currentRevenue);
+  return {
+    visitors,
+    baseRate,
+    liftPct,
+    ticket,
+    currentRevenue,
+    projectedRevenue,
+    incrementalMonthly,
+    incrementalAnnual: incrementalMonthly * 12,
+    extraConversions,
+  };
+}
+
 export function App() {
   const initialMaps = useMemo(() => buildDemoMaps(), []);
+
+  // Roteamento público ?share=<slug> e pré-visualização offline
+  const [sharedSlug, setSharedSlug] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const param = new URLSearchParams(window.location.search).get('share');
+    return param && param.trim() ? param.trim() : null;
+  });
+  const [previewSharePayload, setPreviewSharePayload] = useState<SharedReportPayload | null>(null);
 
   // Navegação e modais
   const [activePillar, setActivePillar] = useState<PillarId>('analisar');
@@ -561,8 +623,11 @@ export function App() {
   const [bqInitialQueryId, setBqInitialQueryId] = useState<BigQuerySqlQueryId>('funnel_sessions');
   const [bqActiveExperimentId, setBqActiveExperimentId] = useState<string | null>(null);
   const [splitTestExperiment, setSplitTestExperiment] = useState<ExperimentProposal | null>(null);
+  const [copyLabExperimentId, setCopyLabExperimentId] = useState<string | null>(null);
   const [execReportOpen, setExecReportOpen] = useState(false);
   const [execReportSim, setExecReportSim] = useState<ExecutiveReportSimulation | null>(null);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [shareModalSim, setShareModalSim] = useState<ExecutiveReportSimulation | null>(null);
 
   // Autenticação e estado de preview embutido
   const [user, setUser] = useState<User | null>(null);
@@ -587,6 +652,8 @@ export function App() {
   const [savedProjects, setSavedProjects] = useState<ProjectRecord[]>([]);
   const [savedEvents, setSavedEvents] = useState<TrackingEventProposal[]>([]);
   const [savedExperiments, setSavedExperiments] = useState<ExperimentProposal[]>([]);
+  const [savedSnapshots, setSavedSnapshots] = useState<AuditSnapshotRecord[]>([]);
+  const [savedSharedReports, setSavedSharedReports] = useState<SharedReportRecord[]>([]);
 
   // Estado local/rascunho por projeto (demos e projetos recém-auditados)
   const [activeProjectId, setActiveProjectId] = useState<string>(DEMO_SCENARIOS[0].id);
@@ -615,6 +682,8 @@ export function App() {
   const [isRefreshingGa4, setIsRefreshingGa4] = useState(false);
   const [isGeneratingAi, setIsGeneratingAi] = useState(false);
   const [isSavingProject, setIsSavingProject] = useState(false);
+  const [isSavingSnapshot, setIsSavingSnapshot] = useState(false);
+  const [isCreatingShareLink, setIsCreatingShareLink] = useState(false);
   const [busyEventId, setBusyEventId] = useState<string | null>(null);
   const [busyExperimentId, setBusyExperimentId] = useState<string | null>(null);
 
@@ -633,16 +702,24 @@ export function App() {
   // Sincronização em tempo real condicionada ao login Google
   useEffect(() => {
     let unsubWorkspace: (() => void) | null = null;
+    let unsubSnapshots: (() => void) | null = null;
+    let unsubSharedReports: (() => void) | null = null;
 
     const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
       unsubWorkspace?.();
+      unsubSnapshots?.();
+      unsubSharedReports?.();
       unsubWorkspace = null;
+      unsubSnapshots = null;
+      unsubSharedReports = null;
       setUser(currentUser);
 
       if (!currentUser) {
         setSavedProjects([]);
         setSavedEvents([]);
         setSavedExperiments([]);
+        setSavedSnapshots([]);
+        setSavedSharedReports([]);
         setActiveProjectId((curr) => {
           const isDemo = Boolean(getDemoScenarioById(curr));
           return isDemo || curr.startsWith('local-') ? curr : DEMO_SCENARIOS[0].id;
@@ -658,10 +735,28 @@ export function App() {
           notify('Não foi possível sincronizar seus projetos neste momento.', 'error');
         },
       });
+
+      unsubSnapshots = subscribeAuditSnapshots(
+        currentUser.uid,
+        (items) => setSavedSnapshots(items),
+        () => {
+          notify('Não foi possível sincronizar o histórico de evolução agora.', 'error');
+        }
+      );
+
+      unsubSharedReports = subscribeUserSharedReports(
+        currentUser.uid,
+        (items) => setSavedSharedReports(items),
+        () => {
+          notify('Não foi possível sincronizar seus links compartilhados agora.', 'error');
+        }
+      );
     });
 
     return () => {
       unsubWorkspace?.();
+      unsubSnapshots?.();
+      unsubSharedReports?.();
       unsubAuth();
     };
   }, [notify]);
@@ -758,6 +853,48 @@ export function App() {
     };
   }, [localTaxonomy, activeGa4, activeEvents, activeProject.goal]);
 
+  const activeSnapshots = useMemo(() => {
+    const persisted = savedSnapshots.filter((s) => s.projectId === activeProject.id);
+    if (persisted.length > 0) return persisted;
+    return buildDemoSnapshotsForProject(
+      activeProject,
+      activeAudit,
+      taxonomyResult,
+      activeEvents,
+      activeExperiments
+    );
+  }, [savedSnapshots, activeProject, activeAudit, taxonomyResult, activeEvents, activeExperiments]);
+
+  const activeProjectSharedReports = useMemo(
+    () => savedSharedReports.filter((r) => r.projectId === activeProject.id),
+    [savedSharedReports, activeProject.id]
+  );
+
+  const activeCopyLabExperiment = useMemo(() => {
+    if (!copyLabExperimentId) return null;
+    return activeExperiments.find((e) => e.id === copyLabExperimentId) ?? null;
+  }, [activeExperiments, copyLabExperimentId]);
+
+  const handleExitSharedView = useCallback(() => {
+    setSharedSlug(null);
+    setPreviewSharePayload(null);
+    if (typeof window !== 'undefined') {
+      try {
+        const nextUrl = new URL(window.location.href);
+        if (nextUrl.searchParams.has('share')) {
+          nextUrl.searchParams.delete('share');
+          window.history.replaceState(
+            {},
+            '',
+            `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`
+          );
+        }
+      } catch {
+        // Ignora ambientes sem History API completa
+      }
+    }
+  }, []);
+
   const openGtmExport = useCallback(() => {
     setGtmModalMounted(true);
     setGtmModalOpen(true);
@@ -780,6 +917,11 @@ export function App() {
   const openExecutiveReport = useCallback((sim: ExecutiveReportSimulation) => {
     setExecReportSim(sim);
     setExecReportOpen(true);
+  }, []);
+
+  const openShareReport = useCallback((sim: ExecutiveReportSimulation) => {
+    setShareModalSim(sim);
+    setShareModalOpen(true);
   }, []);
 
   const handleImportUndocumentedEvent = useCallback(
@@ -1466,6 +1608,269 @@ export function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const handlePromoteGapToExperiment = useCallback(
+    async (gap: CompetitiveGapHypothesis) => {
+      const normalizedTitle = gap.title.trim().toLowerCase();
+      const duplicate = activeExperiments.find(
+        (e) => e.title.trim().toLowerCase() === normalizedTitle
+      );
+      if (duplicate) {
+        setActiveExperimentId(duplicate.id);
+        notify('Esta hipótese já está no projeto. Confira no pilar Experimentar.', 'info');
+        return;
+      }
+
+      const tempId = `gap-exp-${Date.now()}`;
+      const candidate: ExperimentProposal = normalizeExperimentMetrics({
+        id: tempId,
+        projectId: activeProject.id,
+        title: gap.title,
+        hypothesis: gap.hypothesis,
+        elementTarget: gap.elementTarget,
+        controlCopy: gap.controlCopy,
+        variantCopy: gap.variantCopy,
+        primaryMetric: gap.primaryMetric,
+        guardrailMetric: gap.guardrailMetric,
+        impact: gap.impact,
+        confidence: gap.confidence,
+        ease: gap.ease,
+        iceScore: gap.iceScore,
+        expectedLiftPct: gap.expectedLiftPct,
+        status: 'backlog',
+        controlVisitors: 0,
+        controlConversions: 0,
+        variantVisitors: 0,
+        variantConversions: 0,
+        learningNote: '',
+        persisted: false,
+      });
+
+      const isPersistedProject =
+        !activeProject.isDemo && !activeProject.id.startsWith('local-') && Boolean(auth.currentUser);
+
+      if (isPersistedProject) {
+        try {
+          const newId = await saveExperiment({
+            ...candidate,
+            projectId: activeProject.id,
+          });
+          setActiveExperimentId(newId);
+          notify(
+            `Hipótese "${gap.title}" salva no projeto! Abra Experimentar para configurá-la.`,
+            'success'
+          );
+          return;
+        } catch {
+          // Mantém rascunho em memória caso ocorra falha de rede
+        }
+      }
+
+      setDraftExperimentsByProject((prev) => ({
+        ...prev,
+        [activeProject.id]: [candidate, ...(prev[activeProject.id] ?? [])],
+      }));
+      setActiveExperimentId(tempId);
+      notify(
+        `Hipótese "${gap.title}" adicionada! Abra o pilar Experimentar para testar.`,
+        'success'
+      );
+    },
+    [activeExperiments, activeProject, notify]
+  );
+
+  const handleGenerateCopyLab = useCallback(
+    (req: CopyLabRequest) => generateCopyLabVariations(req, aiConfig),
+    [aiConfig]
+  );
+
+  const handleApplyCopyLabVariation = useCallback(
+    (variantCopy: string, frameworkLabel: string) => {
+      if (!activeCopyLabExperiment) return;
+      handleUpdateExperimentLocal(activeCopyLabExperiment.id, { variantCopy });
+      notify(`Copy (${frameworkLabel}) aplicada na Variante B!`, 'success');
+    },
+    [activeCopyLabExperiment, handleUpdateExperimentLocal, notify]
+  );
+
+  const handleCaptureSnapshot = useCallback(
+    async (label: string) => {
+      setIsSavingSnapshot(true);
+      try {
+        const realProjectId = await ensureRealProjectId();
+        if (!realProjectId) return;
+
+        const totalEventsCount = activeEvents.length;
+        const implementedEventsCount = Math.min(
+          totalEventsCount,
+          activeEvents.filter((ev) => ev.status === 'implemented').length
+        );
+        const safeConversionRate = Math.min(
+          100,
+          Math.max(0, Number(activeGa4.conversionRate || activeProject.baselineConversionRate || 0))
+        );
+
+        await saveAuditSnapshot({
+          projectId: realProjectId,
+          label: label.trim().slice(0, 100) || 'Revisão de evolução',
+          auditScore: Math.round(Math.min(100, Math.max(0, activeAudit.auditScore))),
+          maturityScore: Math.round(Math.min(100, Math.max(0, taxonomyResult.maturityScore))),
+          conversionRate: safeConversionRate,
+          implementedEventsCount,
+          totalEventsCount,
+        });
+        notify('Snapshot de evolução registrado com sucesso!', 'success');
+      } catch {
+        notify('Não foi possível registrar o snapshot agora. Tente novamente.', 'error');
+      } finally {
+        setIsSavingSnapshot(false);
+      }
+    },
+    [activeAudit.auditScore, activeEvents, activeGa4.conversionRate, activeProject.baselineConversionRate, ensureRealProjectId, notify, taxonomyResult.maturityScore]
+  );
+
+  const handleDeleteSnapshot = useCallback(
+    async (snapshotId: string) => {
+      try {
+        await deleteAuditSnapshot(snapshotId);
+        notify('Snapshot removido do histórico.', 'info');
+      } catch {
+        notify('Não foi possível remover o snapshot agora.', 'error');
+      }
+    },
+    [notify]
+  );
+
+  const buildSharedReportPayload = useCallback(
+    (sim: ExecutiveReportSimulation): SharedReportPayload => {
+      const implementedCount = activeEvents.filter((e) => e.status === 'implemented').length;
+      const coveragePct =
+        activeEvents.length > 0 ? Math.round((implementedCount / activeEvents.length) * 100) : 0;
+
+      return sanitizeSharedReportPayload({
+        platform: 'TupiniRocket',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        project: {
+          name: activeProject.name,
+          url: activeProject.url,
+          goal: activeProject.goal,
+          industry: activeProject.industry,
+          auditScore: activeAudit.auditScore,
+          auditSummary: activeAudit.auditSummary,
+        },
+        kpis: {
+          sessions: activeGa4.sessions,
+          conversionRate: activeGa4.conversionRate,
+          engagementRate: activeGa4.engagementRate,
+          coveragePct,
+          maturityScore: taxonomyResult.maturityScore,
+          incrementalMonthly: sim.incrementalMonthly,
+          incrementalAnnual: sim.incrementalAnnual,
+        },
+        simulation: {
+          visitors: sim.visitors,
+          baseRate: sim.baseRate,
+          liftPct: sim.liftPct,
+          ticket: sim.ticket,
+        },
+        snapshots: activeSnapshots.map((s) => ({
+          label: s.label,
+          auditScore: s.auditScore,
+          maturityScore: s.maturityScore,
+          conversionRate: s.conversionRate,
+          createdAt: s.createdAt,
+        })),
+        experiments: activeExperiments.map((exp) => ({
+          title: exp.title,
+          status: exp.status,
+          iceScore: exp.iceScore,
+          expectedLiftPct: exp.expectedLiftPct,
+          primaryMetric: exp.primaryMetric,
+          learningNote: exp.learningNote,
+        })),
+        events: activeEvents.map((ev) => ({
+          eventName: ev.eventName,
+          funnelStage: ev.funnelStage,
+          priority: ev.priority,
+          status: ev.status,
+          trigger: ev.trigger,
+        })),
+      });
+    },
+    [activeAudit, activeEvents, activeExperiments, activeGa4, activeProject, activeSnapshots, taxonomyResult.maturityScore]
+  );
+
+  const handleCreateShareLink = useCallback(
+    async (title: string): Promise<{ shareSlug: string; url: string } | null> => {
+      setIsCreatingShareLink(true);
+      try {
+        const realProjectId = await ensureRealProjectId();
+        if (!realProjectId) return null;
+        const sim = shareModalSim ?? execReportSim ?? buildDefaultSimulation(activeProject);
+        const payload = buildSharedReportPayload(sim);
+        const result = await createSharedReport({
+          projectId: realProjectId,
+          title,
+          payload,
+        });
+        notify('Link público criado e pronto para compartilhar!', 'success');
+        return result;
+      } catch (err) {
+        notify(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Não foi possível gerar o link público agora.',
+          'error'
+        );
+        return null;
+      } finally {
+        setIsCreatingShareLink(false);
+      }
+    },
+    [activeProject, buildSharedReportPayload, ensureRealProjectId, execReportSim, notify, shareModalSim]
+  );
+
+  const handleRevokeShareLink = useCallback(
+    async (shareSlug: string) => {
+      try {
+        await revokeSharedReport(shareSlug);
+        notify('Link público revogado com sucesso.', 'info');
+      } catch {
+        notify('Não foi possível revogar o link agora.', 'error');
+      }
+    },
+    [notify]
+  );
+
+  const handlePreviewShareOffline = useCallback(() => {
+    const sim = shareModalSim ?? execReportSim ?? buildDefaultSimulation(activeProject);
+    const payload = buildSharedReportPayload(sim);
+    setShareModalOpen(false);
+    setPreviewSharePayload(payload);
+  }, [activeProject, buildSharedReportPayload, execReportSim, shareModalSim]);
+
+  if (sharedSlug || previewSharePayload) {
+    return (
+      <Suspense
+        fallback={
+          <div className="tr-shared-shell">
+            <main className="tr-shared-main">
+              <div className="tr-card tr-loading-card" role="status">
+                Carregando estudo de caso público...
+              </div>
+            </main>
+          </div>
+        }
+      >
+        <SharedReportView
+          slug={previewSharePayload ? undefined : (sharedSlug ?? undefined)}
+          initialPayload={previewSharePayload}
+          onExitToApp={handleExitSharedView}
+        />
+      </Suspense>
+    );
+  }
+
   return (
     <div className="tr-app">
       <Header
@@ -1536,6 +1941,9 @@ export function App() {
             onOpenIntegrations={() => setIntegrationsOpen(true)}
             onOpenGtmExport={openGtmExport}
             onImportUndocumentedEvent={handleImportUndocumentedEvent}
+            onCompareUrls={compareCompetitorUrls}
+            onPromoteGapToExperiment={handlePromoteGapToExperiment}
+            onNotify={notify}
           />
         ) : null}
 
@@ -1591,7 +1999,11 @@ export function App() {
               onDeleteExperiment={handleDeleteExperiment}
               onCreateBlankExperiment={handleCreateBlankExperiment}
               onOpenSplitTest={openSplitTest}
+              onOpenCopyLab={(exp) => setCopyLabExperimentId(exp.id)}
               onOpenBigQuerySql={(expId) => openBigQuerySql('ab_experiment_results', expId)}
+              onEvaluateSequential={evaluateSequentialStats}
+              onEvaluateMultiVariant={evaluateMultiVariantStats}
+              onEvaluateGuardrails={evaluateGuardrailStats}
               onNotify={notify}
             />
           </Suspense>
@@ -1611,6 +2023,11 @@ export function App() {
               ga4={activeGa4}
               events={activeEvents}
               experiments={activeExperiments}
+              snapshots={activeSnapshots}
+              taxonomyMaturityScore={taxonomyResult.maturityScore}
+              isSavingSnapshot={isSavingSnapshot}
+              onCaptureSnapshot={handleCaptureSnapshot}
+              onDeleteSnapshot={handleDeleteSnapshot}
               onOpenExperiment={(expId) => {
                 setActiveExperimentId(expId);
                 setActivePillar('experimentar');
@@ -1618,6 +2035,7 @@ export function App() {
               onOpenGtmExport={openGtmExport}
               onOpenBigQuerySql={() => openBigQuerySql('funnel_sessions')}
               onOpenExecutiveReport={openExecutiveReport}
+              onOpenShareReport={openShareReport}
               onNotify={notify}
             />
           </Suspense>
@@ -1640,7 +2058,12 @@ export function App() {
               Suas chaves de Google Analytics 4, Gemini e OpenAI permanecem apenas nesta sessão
               ativa e não ficam gravadas no navegador.
             </p>
-            <p className="tr-muted-xs">TupiniRocket · Análise, mensuração e experimentação.</p>
+            <p className="tr-muted-xs">
+              TupiniRocket · Análise, mensuração e experimentação. ·{' '}
+              <a href="/api/docs" target="_blank" rel="noopener noreferrer">
+                API OpenAPI (/api/docs)
+              </a>
+            </p>
           </div>
         </div>
       </footer>
@@ -1671,6 +2094,7 @@ export function App() {
               notify('Configuração de inteligência atualizada nesta sessão.', 'success');
             }}
             onTestGa4={testGa4Connection}
+            onListGa4Properties={(token, useSandbox) => fetchGa4Properties(token, useSandbox)}
           />
         </Suspense>
       ) : null}
@@ -1738,6 +2162,21 @@ export function App() {
         </Suspense>
       ) : null}
 
+      {activeCopyLabExperiment ? (
+        <Suspense fallback={null}>
+          <CopyLabModal
+            isOpen={Boolean(activeCopyLabExperiment)}
+            onClose={() => setCopyLabExperimentId(null)}
+            project={activeProject}
+            experiment={activeCopyLabExperiment}
+            audit={activeAudit}
+            aiConfig={aiConfig}
+            onGenerate={handleGenerateCopyLab}
+            onApplyVariation={handleApplyCopyLabVariation}
+          />
+        </Suspense>
+      ) : null}
+
       {execReportOpen && execReportSim ? (
         <Suspense fallback={null}>
           <ExecutiveReportModal
@@ -1758,6 +2197,30 @@ export function App() {
                 'success'
               )
             }
+          />
+        </Suspense>
+      ) : null}
+
+      {shareModalOpen ? (
+        <Suspense fallback={null}>
+          <ShareReportModal
+            isOpen={shareModalOpen}
+            onClose={() => setShareModalOpen(false)}
+            project={activeProject}
+            audit={activeAudit}
+            ga4={activeGa4}
+            taxonomy={taxonomyResult}
+            events={activeEvents}
+            experiments={activeExperiments}
+            snapshots={activeSnapshots}
+            simulation={shareModalSim ?? execReportSim ?? buildDefaultSimulation(activeProject)}
+            userSignedIn={Boolean(user)}
+            existingLinks={activeProjectSharedReports}
+            isCreating={isCreatingShareLink}
+            onCreateLink={handleCreateShareLink}
+            onRevokeLink={handleRevokeShareLink}
+            onPreviewOffline={handlePreviewShareOffline}
+            onNotify={notify}
           />
         </Suspense>
       ) : null}

@@ -30,6 +30,12 @@ import { auth, db, handleFirestoreError, OperationType } from './firebase';
 const PROJECTS_COLLECTION = 'projects';
 const EVENTS_COLLECTION = 'trackingEvents';
 const EXPERIMENTS_COLLECTION = 'experiments';
+const AUDIT_SNAPSHOTS_COLLECTION = 'auditSnapshots';
+const SHARED_REPORTS_COLLECTION = 'sharedReports';
+const PUBLIC_REPORTS_COLLECTION = 'publicReports';
+
+const SHARE_SLUG_REGEX = /^[a-zA-Z0-9]{20,40}$/;
+const FIRESTORE_URL_REGEX = /^https?:\/\/[^ \t\r\n/?#@\\]+([/?#].*)?$/;
 
 const VALID_GOALS = new Set<BusinessGoal>([
   'leads',
@@ -83,12 +89,16 @@ function sanitizeGa4PropertyId(value: string | undefined): string {
 }
 
 function normalizeUrl(url: string): string {
-  const compact = (url ?? '').replace(/\s+/g, '');
-  if (!compact) {
+  const trimmed = (url ?? '').trim();
+  if (!trimmed) {
     return 'https://exemplo.com.br';
   }
 
-  let candidate = compact;
+  if (/[\s\\\u0000-\u001f\u007f]/.test(trimmed)) {
+    return 'https://exemplo.com.br';
+  }
+
+  let candidate = trimmed;
   if (/^https?:\/\//i.test(candidate)) {
     candidate = candidate.replace(/^https?:\/\//i, (scheme) => scheme.toLowerCase());
   } else if (!candidate.includes('://')) {
@@ -97,11 +107,34 @@ function normalizeUrl(url: string): string {
     return 'https://exemplo.com.br';
   }
 
-  const trimmed = candidate.slice(0, 2048);
-  if (trimmed.length < 8 || !/^https?:\/\/[^ /]+/.test(trimmed)) {
+  if (!FIRESTORE_URL_REGEX.test(candidate)) {
     return 'https://exemplo.com.br';
   }
-  return trimmed;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return 'https://exemplo.com.br';
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return 'https://exemplo.com.br';
+  }
+  if (parsed.username || parsed.password || !parsed.hostname) {
+    return 'https://exemplo.com.br';
+  }
+
+  const normalized = parsed.toString();
+  if (
+    normalized.length < 8 ||
+    normalized.length > 2048 ||
+    /[\s\\\u0000-\u001f\u007f]/.test(normalized) ||
+    !FIRESTORE_URL_REGEX.test(normalized)
+  ) {
+    return 'https://exemplo.com.br';
+  }
+  return normalized;
 }
 
 export function sanitizeEventName(raw: string): string {
@@ -415,15 +448,37 @@ export async function deleteProject(projectId: string): Promise<void> {
       where('ownerId', '==', uid),
       where('projectId', '==', projectId)
     );
+    const snapshotsQuery = query(
+      collection(db, AUDIT_SNAPSHOTS_COLLECTION),
+      where('ownerId', '==', uid),
+      where('projectId', '==', projectId)
+    );
+    const sharedReportsQuery = query(
+      collection(db, SHARED_REPORTS_COLLECTION),
+      where('ownerId', '==', uid),
+      where('projectId', '==', projectId)
+    );
 
-    const [eventsSnap, experimentsSnap] = await Promise.all([
+    const [eventsSnap, experimentsSnap, snapshotsSnap, sharedReportsSnap] = await Promise.all([
       getDocs(eventsQuery),
       getDocs(experimentsQuery),
+      getDocs(snapshotsQuery),
+      getDocs(sharedReportsQuery),
     ]);
 
+    // publicReports deve vir antes (ou no mesmo lote) de sharedReports para que
+    // exists(/sharedReports/{slug}) pré-batch nas Rules autorize a deleção pública.
+    const publicReportRefs = sharedReportsSnap.docs
+      .filter((d) => SHARE_SLUG_REGEX.test(d.id))
+      .map((d) => doc(db, PUBLIC_REPORTS_COLLECTION, d.id));
+    const sharedReportRefs = sharedReportsSnap.docs.map((d) => d.ref);
+
     const childRefs = [
+      ...publicReportRefs,
+      ...sharedReportRefs,
       ...eventsSnap.docs.map((d) => d.ref),
       ...experimentsSnap.docs.map((d) => d.ref),
+      ...snapshotsSnap.docs.map((d) => d.ref),
     ];
     const projectRef = doc(db, PROJECTS_COLLECTION, projectId);
 

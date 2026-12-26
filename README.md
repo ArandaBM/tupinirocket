@@ -17,11 +17,13 @@
 </p>
 
 <p align="center">
+  <img src="https://github.com/ArandaBM/tupinirocket/actions/workflows/ci.yml/badge.svg" alt="TupiniRocket CI" />
   <img src="https://img.shields.io/badge/Node.js-22_ESM-2D6237?style=flat-square" alt="Node.js 22 ESM" />
   <img src="https://img.shields.io/badge/React-19_+_TypeScript-1565AA?style=flat-square" alt="React 19 + TypeScript" />
-  <img src="https://img.shields.io/badge/Vite-Code_Splitting_(114.6_kB)-082137?style=flat-square" alt="Vite Code Splitting" />
-  <img src="https://img.shields.io/badge/Firestore_Rules-Audit_5%2F5-2D6237?style=flat-square" alt="Firestore Rules 5/5" />
-  <img src="https://img.shields.io/badge/Testes-21%2F21_Aprovados-2D6237?style=flat-square" alt="Testes 21/21 aprovados" />
+  <img src="https://img.shields.io/badge/Vite-Code_Splitting_(136.4_kB)-082137?style=flat-square" alt="Vite Code Splitting" />
+  <img src="https://img.shields.io/badge/OpenAPI-3.1.0_(16_rotas)-1565AA?style=flat-square" alt="OpenAPI 3.1.0" />
+  <img src="https://img.shields.io/badge/Firestore_Rules-Audit_4%2F5-2D6237?style=flat-square" alt="Firestore Rules 4/5" />
+  <img src="https://img.shields.io/badge/Testes-63%2F63_Aprovados-2D6237?style=flat-square" alt="Testes 63/63 aprovados" />
   <img src="https://img.shields.io/badge/UX-Mobile--First_390px-FFB511?style=flat-square&labelColor=082137" alt="Mobile-First 390px" />
 </p>
 
@@ -51,62 +53,58 @@ flowchart LR
 
 | Pilar | O que entrega |
 | --- | --- |
-| **1. Analisar** | Auditoria real de URL (ou HTML colado), detecção de trackers (`GTM`, `gtag`, `dataLayer`, `ga4`, `meta_pixel`, `clarity`, `hotjar`), funil GA4 e **Auditoria de Taxonomia GA4** (score de maturidade 0–100%, cobertura por etapa do funil, higiene `snake_case` e documentação em 1 clique de eventos fora do plano). |
+| **1. Analisar** | Auditoria real de URL (ou HTML colado), detecção de trackers (`GTM`, `gtag`, `dataLayer`, `ga4`, `meta_pixel`, `clarity`, `hotjar`), funil GA4, **Auditoria de Taxonomia GA4** (maturidade 0–100%, higiene `snake_case`, documentação em 1 clique) e **Comparador de Concorrentes** (5 eixos, proxy de Core Web Vitals, diff de Martech e gaps convertíveis em hipóteses A/B). |
 | **2. Hipotetizar** | Assistente de IA (**Google Gemini 2.5 Flash**, **OpenAI gpt-4o-mini** ou motor heurístico local) propondo novos eventos GA4 em `snake_case` com snippets (`gtag`, `dataLayer.push` / GTM e JSON), **Container GTM (.json)**, **Queries BigQuery GA4 (.sql)** e hipóteses priorizadas com sliders **ICE** ao vivo. |
-| **3. Experimentar** | Prévia visual comparativa (**Controle A vs. Variante B**), **Gerador de Código Split-Test A/B** (script standalone + **tag GTM Custom HTML ES5 estrito** com anti-flicker, sticky bucketing e URLs de preview/reset), gestão de status/resultados e **Calculadora A/B** completa (SRM `χ²`, Perda Esperada Bayesiana e curvas posteriores Beta de 48 pontos). |
-| **4. Crescer** | Resumo executivo, simulador interativo de receita incremental mensal e anual, ranking ICE, biblioteca de aprendizados e **Central de Exportação 2×3** (**Relatório Executivo PDF / A4**, **HTML imprimível**, **Queries BigQuery GA4 `.sql`**, **Container GTM v2 `.json`**, **Plano GA4 JSON/CSV** e **Markdown**). |
+| **3. Experimentar** | Prévia visual (**Controle A vs. Variante B**), **Laboratório de Copy CRO com IA** (3 alavancas: Prova Social, Redução de Risco e Urgência/Clareza), **Gerador de Código Split-Test A/B** (Client-Side + **GTM Custom HTML ES5 estrito**), **Calculadora A/B** (SRM `χ²`, Perda Esperada e curva Beta 48 pts) e **Laboratório Estatístico Nível Staff** (**Teste Sequencial mSPRT**, **Multi-Variantes A/B/C/n Holm/FDR** e **Matriz de Guardrails**). |
+| **4. Crescer** | Resumo executivo, simulador interativo de receita incremental, **Evolução Histórica ("Antes vs. Depois")** com snapshots SVG, **Link Público Somente-Leitura** (sem `ownerId`/`projectId`), ranking ICE, biblioteca de aprendizados e **Central de Exportação 2×3** (**PDF / A4**, **HTML imprimível**, **BigQuery `.sql`**, **GTM v2 `.json`**, **GA4 JSON/CSV** e **Markdown**). |
 
 ---
 
 ## 3. Arquitetura Híbrida
 
 - **Frontend:** React 19, Vite 6, TypeScript (`strict: true`) e Vanilla CSS utilizando exclusivamente os tokens oficiais `--tr-*` de `brand/tokens/brand.css` e fonte local `Inter`.
-- **Backend:** Node.js 22 (ES Modules) + Express 4 em [server.js](server.js), servindo o bundle estático (`dist/`) e a API REST (`/api/health`, `/api/audit-url`, `/api/ga4/report`, `/api/ga4/taxonomy`, `/api/gtm/export`, `/api/bigquery/sql`, `/api/experiments/snippet`, `/api/ai/recommend`, `/api/stats/ab`).
+- **Backend:** Node.js 22 (ES Modules) + Express 4 em [server.js](server.js) (`export function createApp()`), observabilidade (`requestId` + logs JSON estruturados para Cloud Logging), *rate limiting* sliding-window em memória e **16 endpoints REST** documentados em **OpenAPI `3.1.0`** (`/api/openapi.json` e explorer interativo autocontido em `/api/docs`).
 - **Integrações Híbridas:**
-  - **GA4 Data API v1beta (`server/ga4.js`):** consulta ao vivo de métricas, série diária e eventos por `pagePath` usando `propertyId` e OAuth token de sessão — com modo sandbox realista para os 5 objetivos (`saas_trial`, `checkout`, `leads`, `demo_booking`, `engagement`).
-  - **Auditoria de Taxonomia GA4 (`server/taxonomy.js`):** cruza eventos ativos no GA4 contra o plano aprovado (separando eventos automáticos `standard_ga4`), mede higiene `snake_case`, cobertura nas 4 etapas e gera `maturityScore` (0–100) + recomendações acionáveis.
-  - **Exportador de Container GTM v2 (`server/gtm.js`):** gera JSON oficial `exportFormatVersion: 2` com pasta dedicada, variáveis built-in, constante `GA4 - Measurement ID`, Data Layer Variables `dlv - <param>` deduplicadas, acionadores `CUSTOM_EVENT` e tags `gaawe` com `eventSettingsTable`.
-  - **Gerador SQL BigQuery GA4 (`server/bigquery.js`):** gera 4 queries Standard SQL (`funnel_sessions`, `events_flat_unnest`, `ab_experiment_results` + SRM e `telemetry_qa_health`) com sanitização estrita anti-SQL injection, extração tipada `UNNEST(event_params)` e `experiment_id` alinhado ao runner A/B.
-  - **Gerador de Split-Test A/B (`server/splittest.js`):** gera script client-side com anti-flicker opcional (failsafe 1,5s), sticky bucketing via cookie + `localStorage`, troca segura via `textContent` (zero `innerHTML`), telemetria deduplicada (`experiment_impression`), URLs de preview/reset e versão **GTM Custom HTML estritamente ES5**.
-  - **Crawler Anti-SSRF (`server/crawler.js`):** parsing estrutural com `cheerio` e proteção estrita contra SSRF (validação de protocolo, redirects manuais, timeout de 8s, limite de 1,5 MB e bloqueio de IPs privados, loopback, link-local, metadata e IPv6 interno).
-  - **IA Plugável (`server/ai.js`):** chamadas estruturadas em JSON para **Gemini 2.5 Flash** e **OpenAI gpt-4o-mini** via headers de sessão (`x-ai-provider`, `x-ai-api-key`), com fallback transparente para motor heurístico contextual determinístico.
+  - **GA4 Data API v1beta & Admin API (`server/ga4.js`, `server/ga4Admin.js`):** consulta ao vivo de métricas/funil e listagem assistida de propriedades GA4 (`accountSummaries`) via `x-ga4-access-token` de sessão — com modo sandbox realista.
+  - **Auditoria de Taxonomia GA4 (`server/taxonomy.js`):** cruza eventos ativos no GA4 contra o plano aprovado, mede higiene `snake_case`, cobertura nas 4 etapas e gera `maturityScore` (0–100).
+  - **CRO Competitivo & Laboratório de Copy (`server/competitive.js`, `server/copyLab.js`):** comparação anti-SSRF em 5 eixos com proxy de Core Web Vitals, diff de Martech, gaps priorizados em ICE e geração de 3 frameworks CRO.
+  - **Exportador GTM v2 (`server/gtm.js`), BigQuery SQL (`server/bigquery.js`) e Split-Test A/B (`server/splittest.js`):** container `exportFormatVersion: 2`, 4 queries Standard SQL (`UNNEST` tipado + SRM + anti-SQLi) e script A/B com versão **GTM Custom HTML ES5 estrito**.
+  - **Crawler Anti-SSRF (`server/crawler.js`):** parsing estrutural com `cheerio` bloqueando IPs privados, loopback, link-local, metadata e IPv6 interno em cada requisição e hop de redirect.
+  - **IA Plugável (`server/ai.js`):** **Gemini 2.5 Flash** e **OpenAI gpt-4o-mini** via headers de sessão (`x-ai-provider`, `x-ai-api-key`), com fallback determinístico transparente.
 - **Autenticação & Persistência:**
-  - **Google Sign-In sob demanda (*Deferred Sign-In*):** visitantes exploram e testam tudo sem login wall; a autenticação (`signInWithPopup`) é acionada ao salvar projetos, eventos ou experimentos.
-  - **Firestore Enterprise** com 3 coleções planas (`projects`, `trackingEvents`, `experiments`) isoladas estritamente por `ownerId == request.auth.uid`, exclusão em cascata via `writeBatch` e verificação criptográfica de ID tokens no servidor via Firebase Admin SDK (`server/auth.js`).
+  - **Google Sign-In sob demanda (*Deferred Sign-In*):** visitantes exploram e testam tudo sem login wall; a autenticação (`signInWithPopup`) é acionada ao salvar projetos, eventos, experimentos, snapshots ou links públicos.
+  - **Firestore Enterprise** com 6 coleções planas (`projects`, `trackingEvents`, `experiments`, `auditSnapshots`, `sharedReports` privado e projeção `publicReports` sem `ownerId`/`projectId`), exclusão em cascata atômica via `writeBatch` e verificação Firebase Admin SDK (`server/auth.js`).
 
 ---
 
-## 4. Segurança e Regras Firestore (`5/5`)
+## 4. Segurança e Regras Firestore (`4/5`)
 
-- **Auditoria independente `5/5`** em [firestore.rules](firestore.rules) (**0** falhas críticas, maiores ou moderadas):
-  - Isolamento estrito por `ownerId == request.auth.uid` em `get`, `list`, `create`, `update` e `delete`.
-  - Checagem completa de schema (`hasAll`, `hasOnly`), tipos inteiros/numéricos estritos, enums, tamanhos máximos e `serverTimestamp` (`request.time`) antes de `exists()+get()` na criação de filhos.
-  - Invariantes matemáticas garantidas nas regras: `iceScore == impact * confidence * ease`, `controlConversions <= controlVisitors` e `variantConversions <= variantVisitors`.
-  - Regex `isValidUrl` endurecida contra espaços, caracteres de controle, userinfo (`@`) e barras invertidas (`\`), além de `ga4PropertyId` restrito a dígitos e catch-all `deny-all`.
+- **Auditoria independente `4/5`** em [firestore.rules](firestore.rules) (**0** falhas críticas, maiores ou moderadas — pronta para produção):
+  - Isolamento estrito por `ownerId == request.auth.uid` em `get`, `list`, `create`, `update` e `delete` (`auditSnapshots` é imutável: `update: false`).
+  - **Compartilhamento público com minimização de dados:** `sharedReports/{slug}` é estritamente privado do dono (6 campos, sem leitura pública); a projeção `publicReports/{slug}` contém apenas os 5 campos públicos (`title`, `isPublic`, `payloadJson` validado como `{...}`, `createdAt`, `updatedAt`) — **zero `ownerId`, zero `projectId`**, `list: false` e slug CSPRNG (`~142,9` bits).
+  - **Exclusão em cascata atômica:** `deleteProject` remove `trackingEvents`, `experiments`, `auditSnapshots`, `publicReports` e `sharedReports` na ordem correta de autorização pré-batch.
+  - Checagem completa de schema (`hasAll`, `hasOnly`), invariantes (`iceScore == impact * confidence * ease`, `conversions <= visitors`, `implementedEventsCount <= totalEventsCount`), `serverTimestamp` (`request.time`), `isValidUrl` endurecida e catch-all `deny-all`.
 - **Segurança de credenciais:** chaves de IA e tokens OAuth do GA4 ficam **apenas na memória da sessão React** — nunca gravados em banco de dados, `localStorage`, `sessionStorage` ou logs do servidor.
-- **Anti-SSRF rigoroso:** bloqueia `localhost`, `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.169.254` (metadata), `::1`, `fc00::/7`, `fe80::/10` e `::ffff:*` mapeados antes de cada requisição e hop de redirect.
+- **Anti-SSRF rigoroso:** bloqueia `localhost`, `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.169.254` (metadata), `::1`, `fc00::/7`, `fe80::/10` e `::ffff:*` mapeados antes de cada requisição e hop de redirect (incluindo URLs de concorrentes).
 
 ---
 
-## 5. Metodologia Estatística A/B (`server/stats.js`)
+## 5. Metodologia Estatística A/B (`server/stats.js` & `server/statsAdvanced.js`)
 
-- **Inversa Normal Padrão (`normInv`):** aproximação racional de Peter John Acklam.
-- **Função Erro Complementar (`erfc`):** cálculo preciso de p-value bilateral e Qui-quadrado nas caudas extremas.
-- **Detector de SRM (*Sample Ratio Mismatch*):** teste Qui-quadrado de Pearson (`df = 1`) comparando a divisão observada A/B contra a esperada (`50/50`, `60/40`, `70/30`, `80/20`, `90/10`), com alerta crítico para `total >= 100 && p < 0.001`.
-- **Planejamento de Amostra:** cálculo por variante, total e dias estimados com ajuste de Bonferroni para mais de 2 variantes e tabela de sensibilidade MDE (`5%`, `10%`, `15%`, `20%`, `30%`).
-- **Avaliação Bayesiana Determinística + Curva Posterior Beta:** `P(B > A)` e **Perda Esperada** (`expectedLossVariantPct` e `expectedLossControlPct`) estimadas por 4.000 amostras Beta via Gamma (Marsaglia-Tsang) com PRNG Mulberry32 de seed fixo, acompanhadas de **48 pontos da densidade exata Beta(α, β)** via `logGamma` de Lanczos normalizada em escala logarítmica (estável até `n = 1.000.000`).
+- **Base Clássica + Bayesiana (`server/stats.js`):** aproximação racional de Acklam (`normInv`), `erfc`, **detector de SRM (`χ²`)** (`50/50` a `90/10`), planejamento amostral com ajuste de Bonferroni, **Perda Esperada Bayesiana** determinística (Mulberry32 + Marsaglia-Tsang) e **curvas posteriores Beta de 48 pontos** (`logGamma` de Lanczos, estável até `n = 1.000.000`).
+- **Laboratório Nível Staff (`server/statsAdvanced.js`):**
+  - **Teste Sequencial mSPRT (Johari/Pekelis):** razão de verossimilhança $\Lambda_n$, *always-valid p-value* ($p_{\text{seq}}$), sequência de confiança exata e alerta de *peeking trap* vs. teste Z fixo.
+  - **Multi-Variantes A/B/C/n (2–5 braços):** Omnibus Qui-quadrado com função gamma incompleta regularizada superior (Lentz modificada), **Holm-Bonferroni** step-down, **Benjamini-Hochberg FDR**, SRM multi-braço e `P(Melhor)` Bayesiano determinístico.
+  - **Matriz de Decisão com Guardrails:** combina métrica primária e 1–4 métricas de proteção (`higher_is_better` / `lower_is_better`) em veredicto objetivo (**Lançar**, **Iterar**, **Reverter** ou **Aguardar**).
 
 ---
 
-## 6. Performance & Experiência Mobile-First
+## 6. Performance, CI/CD & Experiência Mobile-First
 
-- **Code-Splitting (Vite):** chunks separados para `firebase`, `react-vendor`, telas (`HipotetizarView`, `ExperimentarView`, `CrescerView`) e modais (`SnippetModal`, `GtmExportModal`, `BigQuerySqlModal`, `SplitTestModal`, `ExecutiveReportModal`, `IntegrationsDrawer`) via `React.lazy` + `Suspense`.
-  - Chunk principal da aplicação: **114,64 kB** (**34,38 kB** gzip), com `BigQuerySqlModal` (**18,51 kB**), `SplitTestModal` (**22,96 kB**), `ExecutiveReportModal` (**35,71 kB**) e `GtmExportModal` (**15,57 kB**) isolados, sem avisos de build.
-- **Mobile-First validado em `390×844` e Desktop em `1280×800`:**
-  - Header compacto (**57px**) com o wordmark oficial (`wordmark-escuro.svg`) e **Bottom Tab Bar** fixa para os 4 pilares (sem scrollbar horizontal).
-  - Tabelas convertidas automaticamente em **cards empilhados** no mobile (**Plano de Eventos GA4** e **Ranking ICE**).
-  - Modais **Ver snippet**, **Container GTM**, **SQL BigQuery**, **Split-Test A/B** e **Relatório Executivo (PDF)** responsivos com impressão A4 dedicada (`@media print` + `print-color-adjust: exact`), sliders ICE ergonômicos (`36px`) em largura total e `IntegrationsDrawer` com rodapé fixo durante o scroll.
-  - **Zero overflow horizontal** nos 4 pilares.
+- **Code-Splitting (Vite):** chunk principal enxuto em **136,40 kB** (**40,31 kB** gzip), **0 erros TS, 0 avisos Vite**, com todos os módulos avançados em *lazy chunks* (`AdvancedStatsLab` 37,11 kB, `ExecutiveReportModal` 35,71 kB, `SplitTestModal` 22,96 kB, `BigQuerySqlModal` 18,51 kB, `CompetitorComparePanel` 17,86 kB, `SharedReportView` 16,84 kB, `GtmExportModal` 15,57 kB, `EvolutionTimelineCard` 12,63 kB, `ShareReportModal` 11,82 kB, `CopyLabModal` 9,56 kB).
+- **CI/CD (GitHub Actions):** workflow [.github/workflows/ci.yml](.github/workflows/ci.yml) executando `npm ci`, `npm run build`, `npm test` e `npm run lint:rules` em todo push/PR para `main`.
+- **OpenAPI `3.1.0` & Observabilidade:** documentação interativa autocontida (zero CDN) em [`/api/docs`](https://tupinirocket.cloud.run/api/docs) e spec em `/api/openapi.json`, com `X-Request-Id`, logs JSON estruturados e *rate limiting* sliding-window em memória.
+- **Mobile-First validado em `390×844` e Desktop em `1280×800`:** header compacto (`57px`), **Bottom Tab Bar** fixa, tabelas empilhadas em cards, impressão A4 dedicada (`@media print` + `print-color-adjust: exact`) e **zero overflow horizontal** nos 4 pilares e `/api/docs`.
 
 ---
 
@@ -116,7 +114,7 @@ Toda a interface segue fielmente o kit em [`brand/`](brand/README.md):
 
 - **Paleta (`--tr-*`):** Marinho `#082137` · Azul `#1565AA` · Dourado `#FFB511` (texto marinho) · Verde `#2D6237` (texto branco) · Creme `#FBF2E6` · Branco `#FFFFFF` · Texto secundário `#516273` · Borda `#D7DEE3`.
 - **Tipografia:** `Inter` local (`brand/fonts/`), com licença SIL Open Font License.
-- **Logos & Ícones:** variantes `claro`/`escuro`, arara mestre (`brand/source/arara-master.png`) e os 4 ícones vetoriais oficiais dos pilares (`analisar.svg`, `hipotetizar.svg`, `experimentar.svg`, `crescer.svg`).
+- **Logos & Ícones:** variantes `claro`/`escuro`, arara mestre (`brand/source/arara-master.png`) e ícones vetoriais oficiais (`analisar.svg`, `hipotetizar.svg`, `experimentar.svg`, `crescer.svg`).
 
 ---
 
@@ -128,33 +126,36 @@ Toda a interface segue fielmente o kit em [`brand/`](brand/README.md):
 ### Instalação e desenvolvimento
 ```bash
 npm install
-npm run build      # TypeScript (strict) + build de produção com code-splitting
-npm start          # Inicia Express em http://localhost:8080 (servindo dist/ + /api/*)
+npm run build            # TypeScript (strict) + build de produção com code-splitting
+npm start                # Inicia Express em http://localhost:8080 (dist/ + /api/* + /api/docs)
 ```
 
 Para desenvolvimento com hot-reload no frontend (em paralelo ao backend `npm start`):
 ```bash
-npm run dev        # Vite em http://localhost:5173 com proxy /api -> :8080
+npm run dev              # Vite em http://localhost:5173 com proxy /api -> :8080
 ```
 
 ### Testes e lint de segurança
 ```bash
-npm test           # Executa testes unitários (node --test tests/engine.test.mjs — 21/21)
-npm run lint:rules # Valida firestore.rules com @firebase/eslint-plugin-security-rules
+npm test                 # Suíte completa: 63/63 (51 unitários + 12 integração HTTP)
+npm run test:unit        # Apenas testes unitários (engine, pack5, pack6, pack7)
+npm run test:integration # Apenas testes de integração HTTP (api.integration.test.mjs)
+npm run lint:rules       # Valida firestore.rules com @firebase/eslint-plugin-security-rules
 ```
 
 ### Usar com o seu próprio projeto Firebase
-Para conectar sua própria conta Firebase/Firestore, substitua `firebase-applet-config.json` pela configuração pública do seu Web App (incluindo `firestoreDatabaseId`) e publique `firestore.rules` no seu banco Firestore.
+Substitua `firebase-applet-config.json` pela configuração pública do seu Web App (incluindo `firestoreDatabaseId`) e publique `firestore.rules` no seu banco Firestore.
 
 ---
 
 ## 9. Desenvolvimento com Multi-Agentes
 
-O **TupiniRocket** foi arquitetado e entregue por uma equipe coordenada de agentes especializados com modelos dimensionados por responsabilidade:
+O **TupiniRocket** foi evoluído por times paralelos especializados + um **Time de Integração, Compatibilidade & Auditoria de Segurança**, com modelos dimensionados por responsabilidade:
 
-- **Backend Architect (`pro`):** API Express, verificação Firebase Admin, crawler anti-SSRF, GA4 Data API + sandbox, camada plugável de IA, motor estatístico A/B, exportador GTM v2, gerador SQL BigQuery e gerador Split-Test A/B (ES5 estrito).
-- **Brand & Frontend Lead (`pro`):** design system oficial TupiniRocket, Firebase Web SDK com *deferred sign-in*, telas dos 4 pilares, *code-splitting*, CSS de impressão A4 e revisão mobile completa.
-- **UI Components Engineer (`flash`):** `AbCalculator`, `VariantPreview`, `SnippetModal`, `GtmExportModal`, `BigQuerySqlModal`, `SplitTestModal`, `ExecutiveReportModal` e `IntegrationsDrawer`.
-- **Firestore Rules Auditor (`pro`, somente leitura):** ciclos independentes de auditoria até atingir **5/5** em `firestore.rules`.
-- **QA & Docs Engineer (`flash`):** suíte `tests/engine.test.mjs` (**21/21 aprovados**) com testes anti-SQLi, anti-XSS, ES5 estrito e simulação runtime (`node:vm`).
-- **Live Site Visual QA (`browser`, `flash`):** validação real no navegador em desktop (`1280×800`) e mobile (`390×844`) na URL publicada.
+- **Time Pacote 4 (`pro` + `flash`):** observabilidade (`server/middleware.js`), OpenAPI `3.1.0` + `/api/docs` (`server/openapi.js`), GitHub Actions CI e **12 testes de integração HTTP**.
+- **Time Pacote 5 (`pro` + `flash`):** comparador competitivo anti-SSRF + CWV (`server/competitive.js`, `CompetitorComparePanel.tsx`) e Laboratório de Copy CRO (`server/copyLab.js`, `CopyLabModal.tsx`).
+- **Time Pacote 6 (`pro` + `flash`):** GA4 Admin API (`server/ga4Admin.js`), snapshots históricos SVG (`EvolutionTimelineCard.tsx`) e links públicos sem `ownerId`/`projectId` (`ShareReportModal.tsx`, `SharedReportView.tsx`, `pack6Firestore.ts`).
+- **Time Pacote 7 (`pro` + `flash`):** estatística nível Staff (`server/statsAdvanced.js`: mSPRT, A/B/C/n Holm/FDR + Bayesiano, Matriz de Guardrails) e `AdvancedStatsLab.tsx`.
+- **Time de Integração & Compatibilidade (`pro`):** unificação `server.js`, `App.tsx`, views, `BrandIcons.tsx`, CSS tokens `--tr-*` e remediação de segurança Firestore (`sharedReports` privado + `publicReports` público).
+- **Firestore Rules Auditor (`pro`, somente leitura):** auditorias independentes de `firestore.rules` e alinhamento de cliente/blueprint.
+- **Live Site Visual QA (`browser`, `flash`):** validação real em `https://tupinirocket.cloud.run` e `/api/docs` em desktop (`1280×800`) e mobile (`390×844`).

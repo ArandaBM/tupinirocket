@@ -8,7 +8,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "start": "node server.js",
-    "test": "node --test tests/engine.test.mjs",
+    "test:unit": "node --test tests/engine.test.mjs tests/pack5.test.mjs tests/pack6.test.mjs tests/pack7.test.mjs",
+    "test:integration": "node --test tests/api.integration.test.mjs",
+    "test": "node --test tests/engine.test.mjs tests/pack5.test.mjs tests/pack6.test.mjs tests/pack7.test.mjs tests/api.integration.test.mjs",
     "lint:rules": "npx eslint firestore.rules"
   },
   "engines": {

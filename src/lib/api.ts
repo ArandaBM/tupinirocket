@@ -4,13 +4,24 @@ import type {
   BigQuerySqlRequest,
   BigQuerySqlResponse,
   BusinessGoal,
+  CompetitiveCompareRequest,
+  CompetitiveCompareResult,
+  CopyLabRequest,
+  CopyLabResponse,
   Ga4ConfigSession,
   Ga4ExistingEvent,
+  Ga4PropertiesResponse,
   Ga4ReportResult,
   GtmExportRequest,
   GtmExportResponse,
+  GuardrailMatrixRequest,
+  GuardrailMatrixResult,
+  MultiVariantRequest,
+  MultiVariantResult,
   PageAuditResult,
   ProjectRecord,
+  SequentialTestRequest,
+  SequentialTestResult,
   SplitTestSnippetRequest,
   SplitTestSnippetResponse,
   TaxonomyAuditResult,
@@ -215,4 +226,87 @@ export async function generateSplitTestSnippet(
 ): Promise<SplitTestSnippetResponse> {
   return postJson<SplitTestSnippetResponse>('/api/experiments/snippet', payload, undefined, signal);
 }
+
+export async function compareCompetitorUrls(
+  payload: CompetitiveCompareRequest,
+  signal?: AbortSignal
+): Promise<CompetitiveCompareResult> {
+  return postJson<CompetitiveCompareResult>('/api/compare-urls', payload, undefined, signal);
+}
+
+export async function generateCopyLabVariations(
+  payload: CopyLabRequest,
+  aiConfig: AiConfigSession,
+  signal?: AbortSignal
+): Promise<CopyLabResponse> {
+  const extraHeaders: Record<string, string> = {
+    'x-ai-provider': aiConfig.provider || 'local',
+  };
+  if (aiConfig.apiKey && aiConfig.apiKey.trim()) {
+    extraHeaders['x-ai-api-key'] = aiConfig.apiKey.trim();
+  }
+
+  return postJson<CopyLabResponse>(
+    '/api/ai/copy-lab',
+    {
+      project: {
+        id: payload.project.id,
+        name: payload.project.name,
+        url: payload.project.url,
+        goal: payload.project.goal,
+        industry: payload.project.industry,
+        monthlyVisitors: payload.project.monthlyVisitors,
+        baselineConversionRate: payload.project.baselineConversionRate,
+        avgOrderValue: payload.project.avgOrderValue,
+      },
+      experiment: payload.experiment,
+      audit: payload.audit,
+    },
+    extraHeaders,
+    signal
+  );
+}
+
+export async function fetchGa4Properties(
+  accessToken?: string,
+  useSandbox?: boolean,
+  signal?: AbortSignal
+): Promise<Ga4PropertiesResponse> {
+  const trimmedToken = accessToken?.trim() || '';
+  const extraHeaders: Record<string, string> = {};
+  if (trimmedToken) {
+    extraHeaders['x-ga4-access-token'] = trimmedToken;
+  }
+
+  return postJson<Ga4PropertiesResponse>(
+    '/api/ga4/properties',
+    {
+      useSandbox: useSandbox === true || !trimmedToken,
+    },
+    extraHeaders,
+    signal
+  );
+}
+
+export async function evaluateSequentialStats(
+  payload: SequentialTestRequest,
+  signal?: AbortSignal
+): Promise<SequentialTestResult> {
+  return postJson<SequentialTestResult>('/api/stats/sequential', payload, undefined, signal);
+}
+
+export async function evaluateMultiVariantStats(
+  payload: MultiVariantRequest,
+  signal?: AbortSignal
+): Promise<MultiVariantResult> {
+  return postJson<MultiVariantResult>('/api/stats/multivariant', payload, undefined, signal);
+}
+
+export async function evaluateGuardrailStats(
+  payload: GuardrailMatrixRequest,
+  signal?: AbortSignal
+): Promise<GuardrailMatrixResult> {
+  return postJson<GuardrailMatrixResult>('/api/stats/guardrails', payload, undefined, signal);
+}
+
 

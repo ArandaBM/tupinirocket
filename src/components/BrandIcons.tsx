@@ -238,3 +238,63 @@ export function IconSplit({ size = 16, label, ...rest }: IconProps) {
   );
 }
 
+export function IconCompare({ size = 16, label, ...rest }: IconProps) {
+  return (
+    <svg {...makeBaseProps(size, label, rest)}>
+      <rect x="3" y="5" width="7" height="14" rx="1.5" />
+      <rect x="14" y="5" width="7" height="14" rx="1.5" />
+      <path d="M12 3v18" />
+    </svg>
+  );
+}
+
+export function IconWand({ size = 16, label, ...rest }: IconProps) {
+  return (
+    <svg {...makeBaseProps(size, label, rest)}>
+      <path d="M15 4V2M15 16v-2M8 9h2M20 9h2M17.8 11.8L19 13M17.8 6.2L19 5M3 21l9-9M12.2 6.2L11 5" />
+    </svg>
+  );
+}
+
+export function IconTimeline({ size = 16, label, ...rest }: IconProps) {
+  return (
+    <svg {...makeBaseProps(size, label, rest)}>
+      <path d="M3 12h18" />
+      <circle cx="6" cy="12" r="2" />
+      <circle cx="12" cy="12" r="2" />
+      <circle cx="18" cy="12" r="2" />
+      <path d="M6 10V6M12 14v4M18 10V6" />
+    </svg>
+  );
+}
+
+export function IconShare({ size = 16, label, ...rest }: IconProps) {
+  return (
+    <svg {...makeBaseProps(size, label, rest)}>
+      <circle cx="18" cy="5" r="3" />
+      <circle cx="6" cy="12" r="3" />
+      <circle cx="18" cy="19" r="3" />
+      <path d="M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98" />
+    </svg>
+  );
+}
+
+export function IconShieldCheck({ size = 16, label, ...rest }: IconProps) {
+  return (
+    <svg {...makeBaseProps(size, label, rest)}>
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+      <path d="M9 12l2 2 4-4" />
+    </svg>
+  );
+}
+
+export function IconBookOpen({ size = 16, label, ...rest }: IconProps) {
+  return (
+    <svg {...makeBaseProps(size, label, rest)}>
+      <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+      <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+    </svg>
+  );
+}
+
+
