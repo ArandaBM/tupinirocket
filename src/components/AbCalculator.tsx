@@ -8,6 +8,12 @@ import type {
   SrmCheckResult,
 } from '../types/growth';
 
+import {
+  IntegrationRequiredCard,
+  IntegrationSourceBadge,
+  type DataSourceMode,
+} from './IntegrationGateBanner';
+
 export interface AbCalculatorProps {
   initialDailyVisitors: number;
   initialBaselineRatePct: number;
@@ -16,6 +22,8 @@ export interface AbCalculatorProps {
   initialVariantVisitors?: number;
   initialVariantConversions?: number;
   initialMdeRelativePct?: number;
+  dataSourceMode?: DataSourceMode;
+  onOpenIntegrations?: () => void;
   onUseSampleSize?: (samplePerVariant: number, estimatedDays: number) => void;
 }
 
@@ -618,18 +626,26 @@ export function AbCalculator({
   initialVariantVisitors = 1210,
   initialVariantConversions = 58,
   initialMdeRelativePct = 15,
+  dataSourceMode,
+  onOpenIntegrations,
   onUseSampleSize,
 }: AbCalculatorProps) {
   const baseId = useId();
   const [activeTab, setActiveTab] = useState<CalculatorTab>('sample');
 
-  // Sample planner state
-  const [dailyVisitors, setDailyVisitors] = useState<number>(
-    Math.max(10, Math.round(initialDailyVisitors || 500))
+  const effectiveMode: DataSourceMode = dataSourceMode ?? 'demo_readonly';
+  const hasSampleMetrics = initialDailyVisitors > 0 && initialBaselineRatePct > 0;
+  const isSampleBlocked = effectiveMode === 'integration_required' || !hasSampleMetrics;
+  const isResultsBlocked = effectiveMode === 'integration_required';
+
+  // Observed sample planner values (read-only from integration/props)
+  const dailyVisitors = Math.max(1, Math.round(initialDailyVisitors || 0));
+  const baselineRatePct = Math.min(
+    95,
+    Math.max(0.1, Number((initialBaselineRatePct || 0).toFixed(2)))
   );
-  const [baselineRatePct, setBaselineRatePct] = useState<number>(
-    Math.max(0.1, Number((initialBaselineRatePct || 3.2).toFixed(2)))
-  );
+
+  // Sample planner editable parameters
   const [mdeRelativePct, setMdeRelativePct] = useState<number>(
     Math.max(1, Math.round(initialMdeRelativePct || 15))
   );
@@ -637,63 +653,22 @@ export function AbCalculator({
   const [powerPct, setPowerPct] = useState<number>(80);
   const [variants, setVariants] = useState<number>(2);
 
-  // Results analyzer state
-  const [controlVisitors, setControlVisitors] = useState<number>(
-    Math.max(0, initialControlVisitors)
-  );
-  const [controlConversions, setControlConversions] = useState<number>(
-    Math.max(0, initialControlConversions)
-  );
-  const [variantVisitors, setVariantVisitors] = useState<number>(
-    Math.max(0, initialVariantVisitors)
-  );
-  const [variantConversions, setVariantConversions] = useState<number>(
-    Math.max(0, initialVariantConversions)
-  );
+  // Observed results values (read-only from integration/props)
+  const controlVisitors = Math.max(0, Math.round(initialControlVisitors));
+  const controlConversions = Math.max(0, Math.round(initialControlConversions));
+  const variantVisitors = Math.max(0, Math.round(initialVariantVisitors));
+  const variantConversions = Math.max(0, Math.round(initialVariantConversions));
+
+  // Results analyzer editable parameters
   const [resultsConfidencePct, setResultsConfidencePct] = useState<number>(95);
   const [expectedSplitControlPct, setExpectedSplitControlPct] =
     useState<number>(50);
-
-  // Sync external initial props when project/experiment selection updates
-  useEffect(() => {
-    setDailyVisitors(Math.max(10, Math.round(initialDailyVisitors || 500)));
-  }, [initialDailyVisitors]);
-
-  useEffect(() => {
-    setBaselineRatePct(
-      Math.max(0.1, Number((initialBaselineRatePct || 3.2).toFixed(2)))
-    );
-  }, [initialBaselineRatePct]);
 
   useEffect(() => {
     if (typeof initialMdeRelativePct === 'number') {
       setMdeRelativePct(Math.max(1, Math.round(initialMdeRelativePct)));
     }
   }, [initialMdeRelativePct]);
-
-  useEffect(() => {
-    if (typeof initialControlVisitors === 'number') {
-      setControlVisitors(Math.max(0, initialControlVisitors));
-    }
-  }, [initialControlVisitors]);
-
-  useEffect(() => {
-    if (typeof initialControlConversions === 'number') {
-      setControlConversions(Math.max(0, initialControlConversions));
-    }
-  }, [initialControlConversions]);
-
-  useEffect(() => {
-    if (typeof initialVariantVisitors === 'number') {
-      setVariantVisitors(Math.max(0, initialVariantVisitors));
-    }
-  }, [initialVariantVisitors]);
-
-  useEffect(() => {
-    if (typeof initialVariantConversions === 'number') {
-      setVariantConversions(Math.max(0, initialVariantConversions));
-    }
-  }, [initialVariantConversions]);
 
   const localSampleResult = useMemo(
     () =>
@@ -744,6 +719,10 @@ export function AbCalculator({
   // Keep instant local feedback while querying POST /api/stats/ab
   useEffect(() => {
     setSampleResult(localSampleResult);
+    if (isSampleBlocked) {
+      setIsCalculating(false);
+      return;
+    }
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setIsCalculating(true);
@@ -790,6 +769,7 @@ export function AbCalculator({
       controller.abort();
     };
   }, [
+    isSampleBlocked,
     localSampleResult,
     dailyVisitors,
     baselineRatePct,
@@ -801,6 +781,10 @@ export function AbCalculator({
 
   useEffect(() => {
     setSignificanceResult(localSignificanceResult);
+    if (isResultsBlocked) {
+      setIsCalculating(false);
+      return;
+    }
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setIsCalculating(true);
@@ -859,6 +843,7 @@ export function AbCalculator({
       controller.abort();
     };
   }, [
+    isResultsBlocked,
     localSignificanceResult,
     controlVisitors,
     controlConversions,
@@ -1259,111 +1244,111 @@ export function AbCalculator({
           aria-labelledby={sampleTabId}
           className="tr-ab-panel"
         >
-          <div className="tr-ab-grid">
-            <div className="tr-field">
-              <label className="tr-label" htmlFor={`${baseId}-daily`}>
-                Visitantes diários na página
-              </label>
-              <input
-                id={`${baseId}-daily`}
-                className="tr-input"
-                type="number"
-                min={10}
-                step={10}
-                value={dailyVisitors}
-                onChange={(e) =>
-                  setDailyVisitors(Math.max(1, Number(e.target.value) || 1))
-                }
-              />
-            </div>
+          {isSampleBlocked ? (
+            <IntegrationRequiredCard
+              compact
+              title="Conecte o GA4 para planejar o tamanho de amostra"
+              description="Visitantes diários e taxa de conversão base são importados automaticamente do Google Analytics 4 — nunca digitados manualmente."
+              signals={['Visitantes diários', 'Conversão base (%)']}
+              onConnect={onOpenIntegrations}
+            />
+          ) : (
+            <>
+              <div>
+                <IntegrationSourceBadge
+                  mode={effectiveMode}
+                  onConnectGa4={onOpenIntegrations}
+                  compact
+                />
+              </div>
 
-            <div className="tr-field">
-              <label className="tr-label" htmlFor={`${baseId}-baseline`}>
-                Conversão base (%)
-              </label>
-              <input
-                id={`${baseId}-baseline`}
-                className="tr-input"
-                type="number"
-                min={0.1}
-                max={95}
-                step={0.1}
-                value={baselineRatePct}
-                onChange={(e) =>
-                  setBaselineRatePct(
-                    Math.min(95, Math.max(0.1, Number(e.target.value) || 0.1))
-                  )
-                }
-              />
-            </div>
-
-            <div className="tr-field">
-              <label className="tr-label" htmlFor={`${baseId}-mde`}>
-                MDE relativo (%)
-              </label>
-              <input
-                id={`${baseId}-mde`}
-                className="tr-input"
-                type="number"
-                min={1}
-                max={200}
-                step={1}
-                value={mdeRelativePct}
-                onChange={(e) =>
-                  setMdeRelativePct(
-                    Math.min(200, Math.max(1, Number(e.target.value) || 1))
-                  )
-                }
-              />
-            </div>
-
-            <div className="tr-field">
-              <label className="tr-label" htmlFor={`${baseId}-confidence`}>
-                Nível de confiança
-              </label>
-              <select
-                id={`${baseId}-confidence`}
-                className="tr-select"
-                value={confidenceLevelPct}
-                onChange={(e) => setConfidenceLevelPct(Number(e.target.value))}
+              <div
+                className="tr-int-readonly-grid"
+                role="group"
+                aria-label="Métricas base importadas da integração"
               >
-                <option value={90}>90% (α = 0,10)</option>
-                <option value={95}>95% (α = 0,05)</option>
-                <option value={99}>99% (α = 0,01)</option>
-              </select>
-            </div>
+                <div className="tr-int-readonly-cell">
+                  <span className="tr-int-readonly-label">Visitantes diários</span>
+                  <strong className="tr-int-readonly-value">
+                    {formatNumber(dailyVisitors)}
+                  </strong>
+                </div>
+                <div className="tr-int-readonly-cell">
+                  <span className="tr-int-readonly-label">Conversão base (%)</span>
+                  <strong className="tr-int-readonly-value">
+                    {formatPct(baselineRatePct)}
+                  </strong>
+                </div>
+              </div>
 
-            <div className="tr-field">
-              <label className="tr-label" htmlFor={`${baseId}-power`}>
-                Poder estatístico
-              </label>
-              <select
-                id={`${baseId}-power`}
-                className="tr-select"
-                value={powerPct}
-                onChange={(e) => setPowerPct(Number(e.target.value))}
-              >
-                <option value={80}>80% (padrão)</option>
-                <option value={90}>90% (rigoroso)</option>
-              </select>
-            </div>
+              <div className="tr-ab-grid">
+                <div className="tr-field">
+                  <label className="tr-label" htmlFor={`${baseId}-mde`}>
+                    MDE relativo (%)
+                  </label>
+                  <input
+                    id={`${baseId}-mde`}
+                    className="tr-input"
+                    type="number"
+                    min={1}
+                    max={200}
+                    step={1}
+                    value={mdeRelativePct}
+                    onChange={(e) =>
+                      setMdeRelativePct(
+                        Math.min(200, Math.max(1, Number(e.target.value) || 1))
+                      )
+                    }
+                  />
+                </div>
 
-            <div className="tr-field">
-              <label className="tr-label" htmlFor={`${baseId}-variants`}>
-                Variantes no teste
-              </label>
-              <select
-                id={`${baseId}-variants`}
-                className="tr-select"
-                value={variants}
-                onChange={(e) => setVariants(Number(e.target.value))}
-              >
-                <option value={2}>2 variantes (A/B)</option>
-                <option value={3}>3 variantes (A/B/C)</option>
-                <option value={4}>4 variantes (A/B/C/D)</option>
-              </select>
-            </div>
-          </div>
+                <div className="tr-field">
+                  <label className="tr-label" htmlFor={`${baseId}-confidence`}>
+                    Nível de confiança
+                  </label>
+                  <select
+                    id={`${baseId}-confidence`}
+                    className="tr-select"
+                    value={confidenceLevelPct}
+                    onChange={(e) => setConfidenceLevelPct(Number(e.target.value))}
+                  >
+                    <option value={90}>90% (α = 0,10)</option>
+                    <option value={95}>95% (α = 0,05)</option>
+                    <option value={99}>99% (α = 0,01)</option>
+                  </select>
+                </div>
+
+                <div className="tr-field">
+                  <label className="tr-label" htmlFor={`${baseId}-power`}>
+                    Poder estatístico
+                  </label>
+                  <select
+                    id={`${baseId}-power`}
+                    className="tr-select"
+                    value={powerPct}
+                    onChange={(e) => setPowerPct(Number(e.target.value))}
+                  >
+                    <option value={80}>80% (padrão)</option>
+                    <option value={90}>90% (rigoroso)</option>
+                  </select>
+                </div>
+
+                <div className="tr-field">
+                  <label className="tr-label" htmlFor={`${baseId}-variants`}>
+                    Variantes no teste
+                  </label>
+                  <select
+                    id={`${baseId}-variants`}
+                    className="tr-select"
+                    value={variants}
+                    onChange={(e) => setVariants(Number(e.target.value))}
+                  >
+                    <option value={2}>2 variantes (A/B)</option>
+                    <option value={3}>3 variantes (A/B/C)</option>
+                    <option value={4}>4 variantes (A/B/C/D)</option>
+                  </select>
+                </div>
+              </div>
 
           <div className="tr-kpi-grid">
             <div className="tr-kpi-card">
@@ -1543,6 +1528,8 @@ export function AbCalculator({
               </text>
             </svg>
           </div>
+            </>
+          )}
         </div>
       )}
 
@@ -1553,135 +1540,115 @@ export function AbCalculator({
           aria-labelledby={resultsTabId}
           className="tr-ab-panel"
         >
-          <div className="tr-ab-results-inputs">
-            <fieldset className="tr-fieldset">
-              <legend className="tr-legend">Controle (A)</legend>
-              <div className="tr-ab-grid">
-                <div className="tr-field">
-                  <label className="tr-label" htmlFor={`${baseId}-ctrl-vis`}>
-                    Visitantes (A)
+          {isResultsBlocked ? (
+            <IntegrationRequiredCard
+              compact
+              title="Conecte o GA4 para avaliar os resultados A/B"
+              description="Os totais de visitantes e conversões por variante são sincronizados diretamente dos eventos do Google Analytics 4 (experiment_impression e conversão)."
+              signals={['Visitantes A/B', 'Conversões A/B', 'Split observado (SRM)']}
+              onConnect={onOpenIntegrations}
+            />
+          ) : (
+            <>
+              <div>
+                <IntegrationSourceBadge
+                  mode={effectiveMode}
+                  onConnectGa4={onOpenIntegrations}
+                  compact
+                />
+              </div>
+
+              <div className="tr-ab-results-inputs">
+                <fieldset className="tr-fieldset">
+                  <legend className="tr-legend">Controle (A)</legend>
+                  <div
+                    className="tr-int-readonly-grid"
+                    role="group"
+                    aria-label="Métricas observadas do Controle (A)"
+                  >
+                    <div className="tr-int-readonly-cell">
+                      <span className="tr-int-readonly-label">Visitantes (A)</span>
+                      <strong className="tr-int-readonly-value">
+                        {formatNumber(controlVisitors)}
+                      </strong>
+                    </div>
+                    <div className="tr-int-readonly-cell">
+                      <span className="tr-int-readonly-label">Conversões (A)</span>
+                      <strong className="tr-int-readonly-value">
+                        {formatNumber(controlConversions)}
+                      </strong>
+                    </div>
+                  </div>
+                  {controlConversionOverflow && (
+                    <p className="tr-field-warning" role="status">
+                      As conversões do Controle A foram ajustadas ao máximo de visitantes.
+                    </p>
+                  )}
+                </fieldset>
+
+                <fieldset className="tr-fieldset">
+                  <legend className="tr-legend">Variante (B)</legend>
+                  <div
+                    className="tr-int-readonly-grid"
+                    role="group"
+                    aria-label="Métricas observadas da Variante (B)"
+                  >
+                    <div className="tr-int-readonly-cell">
+                      <span className="tr-int-readonly-label">Visitantes (B)</span>
+                      <strong className="tr-int-readonly-value">
+                        {formatNumber(variantVisitors)}
+                      </strong>
+                    </div>
+                    <div className="tr-int-readonly-cell">
+                      <span className="tr-int-readonly-label">Conversões (B)</span>
+                      <strong className="tr-int-readonly-value">
+                        {formatNumber(variantConversions)}
+                      </strong>
+                    </div>
+                  </div>
+                  {variantConversionOverflow && (
+                    <p className="tr-field-warning" role="status">
+                      As conversões da Variante B foram ajustadas ao máximo de visitantes.
+                    </p>
+                  )}
+                </fieldset>
+
+                <div className="tr-field tr-ab-confidence-row">
+                  <label className="tr-label" htmlFor={`${baseId}-res-conf`}>
+                    Nível de confiança para decisão
                   </label>
-                  <input
-                    id={`${baseId}-ctrl-vis`}
-                    className="tr-input"
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={controlVisitors}
-                    onChange={(e) =>
-                      setControlVisitors(Math.max(0, Number(e.target.value) || 0))
-                    }
-                  />
+                  <select
+                    id={`${baseId}-res-conf`}
+                    className="tr-select"
+                    value={resultsConfidencePct}
+                    onChange={(e) => setResultsConfidencePct(Number(e.target.value))}
+                  >
+                    <option value={90}>90% de confiança</option>
+                    <option value={95}>95% de confiança</option>
+                    <option value={99}>99% de confiança</option>
+                  </select>
                 </div>
-                <div className="tr-field">
-                  <label className="tr-label" htmlFor={`${baseId}-ctrl-conv`}>
-                    Conversões (A)
+
+                <div className="tr-field tr-ab-srm-row">
+                  <label className="tr-label" htmlFor={`${baseId}-res-srm`}>
+                    Divisão de tráfego esperada (SRM)
                   </label>
-                  <input
-                    id={`${baseId}-ctrl-conv`}
-                    className="tr-input"
-                    type="number"
-                    min={0}
-                    max={controlVisitors}
-                    step={1}
-                    value={controlConversions}
+                  <select
+                    id={`${baseId}-res-srm`}
+                    className="tr-select"
+                    value={expectedSplitControlPct}
                     onChange={(e) =>
-                      setControlConversions(
-                        Math.max(0, Number(e.target.value) || 0)
-                      )
+                      setExpectedSplitControlPct(Number(e.target.value))
                     }
-                  />
+                  >
+                    <option value={50}>50% / 50%</option>
+                    <option value={60}>60% / 40%</option>
+                    <option value={70}>70% / 30%</option>
+                    <option value={80}>80% / 20%</option>
+                    <option value={90}>90% / 10%</option>
+                  </select>
                 </div>
               </div>
-              {controlConversionOverflow && (
-                <p className="tr-field-warning" role="status">
-                  As conversões do Controle A foram ajustadas ao máximo de visitantes.
-                </p>
-              )}
-            </fieldset>
-
-            <fieldset className="tr-fieldset">
-              <legend className="tr-legend">Variante (B)</legend>
-              <div className="tr-ab-grid">
-                <div className="tr-field">
-                  <label className="tr-label" htmlFor={`${baseId}-var-vis`}>
-                    Visitantes (B)
-                  </label>
-                  <input
-                    id={`${baseId}-var-vis`}
-                    className="tr-input"
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={variantVisitors}
-                    onChange={(e) =>
-                      setVariantVisitors(Math.max(0, Number(e.target.value) || 0))
-                    }
-                  />
-                </div>
-                <div className="tr-field">
-                  <label className="tr-label" htmlFor={`${baseId}-var-conv`}>
-                    Conversões (B)
-                  </label>
-                  <input
-                    id={`${baseId}-var-conv`}
-                    className="tr-input"
-                    type="number"
-                    min={0}
-                    max={variantVisitors}
-                    step={1}
-                    value={variantConversions}
-                    onChange={(e) =>
-                      setVariantConversions(
-                        Math.max(0, Number(e.target.value) || 0)
-                      )
-                    }
-                  />
-                </div>
-              </div>
-              {variantConversionOverflow && (
-                <p className="tr-field-warning" role="status">
-                  As conversões da Variante B foram ajustadas ao máximo de visitantes.
-                </p>
-              )}
-            </fieldset>
-
-            <div className="tr-field tr-ab-confidence-row">
-              <label className="tr-label" htmlFor={`${baseId}-res-conf`}>
-                Nível de confiança para decisão
-              </label>
-              <select
-                id={`${baseId}-res-conf`}
-                className="tr-select"
-                value={resultsConfidencePct}
-                onChange={(e) => setResultsConfidencePct(Number(e.target.value))}
-              >
-                <option value={90}>90% de confiança</option>
-                <option value={95}>95% de confiança</option>
-                <option value={99}>99% de confiança</option>
-              </select>
-            </div>
-
-            <div className="tr-field tr-ab-srm-row">
-              <label className="tr-label" htmlFor={`${baseId}-res-srm`}>
-                Divisão de tráfego esperada (SRM)
-              </label>
-              <select
-                id={`${baseId}-res-srm`}
-                className="tr-select"
-                value={expectedSplitControlPct}
-                onChange={(e) =>
-                  setExpectedSplitControlPct(Number(e.target.value))
-                }
-              >
-                <option value={50}>50% / 50%</option>
-                <option value={60}>60% / 40%</option>
-                <option value={70}>70% / 30%</option>
-                <option value={80}>80% / 20%</option>
-                <option value={90}>90% / 10%</option>
-              </select>
-            </div>
-          </div>
 
           {/* Banner de Status SRM */}
           {significanceResult.srm && (
@@ -2042,6 +2009,8 @@ export function AbCalculator({
                 </text>
               </svg>
             </div>
+          )}
+            </>
           )}
         </div>
       )}

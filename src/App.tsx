@@ -72,6 +72,7 @@ import {
 import { AnalisarView, type AuditFormValues } from './components/AnalisarView';
 import { Header } from './components/Header';
 import { IconAlert, IconCheck, IconExternalLink } from './components/BrandIcons';
+import { resolveDataSourceMode } from './components/IntegrationGateBanner';
 
 const HipotetizarView = lazy(() =>
   import('./components/HipotetizarView').then((m) => ({ default: m.HipotetizarView }))
@@ -514,44 +515,62 @@ function makeFallbackAudit(project: ProjectRecord): PageAuditResult {
 }
 
 function makeFallbackGa4(project: ProjectRecord): Ga4ReportResult {
-  const baseSessions = Math.max(120, Math.round(project.monthlyVisitors / 2));
-  const convRate = project.baselineConversionRate || 2.5;
-  const conversions = Math.max(1, Math.round((baseSessions * convRate) / 100));
-  const dailySeries = Array.from({ length: 14 }, (_, idx) => {
-    const wave = 0.88 + Math.sin(idx * 0.9) * 0.14;
-    const daySessions = Math.max(5, Math.round((baseSessions / 14) * wave));
-    const dayConv = Math.max(0, Math.round((daySessions * convRate) / 100));
+  if (!project.isDemo) {
     return {
-      date: `${String(idx + 7).padStart(2, '0')}/12`,
-      sessions: daySessions,
-      conversions: dayConv,
-      engagementRate: Number((62 + Math.cos(idx * 0.7) * 4).toFixed(1)),
+      source: 'sandbox_demo',
+      propertyId: project.ga4PropertyId || '',
+      pagePath: '/',
+      dateRangeLabel: 'Aguardando conexão GA4',
+      sessions: 0,
+      users: 0,
+      conversions: 0,
+      conversionRate: 0,
+      engagementRate: 0,
+      avgEngagementSeconds: 0,
+      bounceRate: 0,
+      dailySeries: [],
+      funnel: [],
+      existingEvents: [],
+      missingKeyGaps: [],
+      note: 'Conecte sua propriedade do Google Analytics 4 em Integrações para carregar sessões, conversões, funil e eventos reais.',
     };
-  });
+  }
+
+  const baseSessions = Math.max(0, Math.round(project.monthlyVisitors / 2));
+  const convRate = Math.max(0, project.baselineConversionRate);
+  const conversions = Math.round((baseSessions * convRate) / 100);
+  const dailySeries =
+    baseSessions > 0
+      ? Array.from({ length: 14 }, (_, idx) => {
+          const wave = 0.88 + Math.sin(idx * 0.9) * 0.14;
+          const daySessions = Math.max(0, Math.round((baseSessions / 14) * wave));
+          const dayConv = Math.max(0, Math.round((daySessions * convRate) / 100));
+          return {
+            date: `${String(idx + 7).padStart(2, '0')}/12`,
+            sessions: daySessions,
+            conversions: dayConv,
+            engagementRate: Number((62 + Math.cos(idx * 0.7) * 4).toFixed(1)),
+          };
+        })
+      : [];
 
   return {
     source: 'sandbox_demo',
     propertyId: project.ga4PropertyId || 'demo',
     pagePath: '/',
-    dateRangeLabel: 'Últimos 14 dias (Estimativa inicial)',
+    dateRangeLabel: 'Últimos 14 dias (Demonstração)',
     sessions: baseSessions,
     users: Math.round(baseSessions * 0.84),
     conversions,
     conversionRate: convRate,
-    engagementRate: 62.5,
-    avgEngagementSeconds: 118,
-    bounceRate: 37.5,
+    engagementRate: baseSessions > 0 ? 62.5 : 0,
+    avgEngagementSeconds: baseSessions > 0 ? 118 : 0,
+    bounceRate: baseSessions > 0 ? 37.5 : 0,
     dailySeries,
-    funnel: [
-      { step: 'Visita na página', eventName: 'page_view', users: Math.round(baseSessions * 0.84), rateFromStart: 100, dropOffPct: 0 },
-      { step: 'Engajamento ativo', eventName: 'scroll', users: Math.round(baseSessions * 0.49), rateFromStart: 58.3, dropOffPct: 41.7 },
-      { step: 'Conversão principal', eventName: 'conversion', users: conversions, rateFromStart: convRate, dropOffPct: Math.max(0, 100 - (conversions / Math.max(1, Math.round(baseSessions * 0.49))) * 100) },
-    ],
-    existingEvents: [
-      { eventName: 'page_view', count: Math.round(baseSessions * 1.15), users: Math.round(baseSessions * 0.84), isKeyEvent: false },
-    ],
-    missingKeyGaps: ['hero_cta_click', 'form_start', 'conversion_completed'],
-    note: 'Conecte sua propriedade GA4 em Integrações para substituir estimativas por tráfego real.',
+    funnel: [],
+    existingEvents: [],
+    missingKeyGaps: [],
+    note: 'Conecte sua propriedade GA4 em Integrações para substituir dados de demonstração por tráfego real.',
   };
 }
 
@@ -578,10 +597,23 @@ function buildDemoMaps() {
 }
 
 function buildDefaultSimulation(project: ProjectRecord): ExecutiveReportSimulation {
-  const visitors = Math.max(1000, project.monthlyVisitors);
-  const baseRate = Math.max(0.1, project.baselineConversionRate);
+  const visitors = Math.max(0, project.monthlyVisitors);
+  const baseRate = Math.max(0, project.baselineConversionRate);
   const liftPct = 15;
-  const ticket = Math.max(10, project.avgOrderValue);
+  const ticket = Math.max(0, project.avgOrderValue);
+  if (visitors <= 0 || baseRate <= 0 || ticket <= 0) {
+    return {
+      visitors,
+      baseRate,
+      liftPct,
+      ticket,
+      currentRevenue: 0,
+      projectedRevenue: 0,
+      incrementalMonthly: 0,
+      incrementalAnnual: 0,
+      extraConversions: 0,
+    };
+  }
   const currentConversions = visitors * (baseRate / 100);
   const projectedConversions = visitors * ((baseRate * (1 + liftPct / 100)) / 100);
   const extraConversions = Math.max(0, projectedConversions - currentConversions);
@@ -805,6 +837,10 @@ export function App() {
 
   const hasLiveGa4 = Boolean(ga4Config.propertyId.trim() && ga4Config.accessToken.trim());
   const hasLiveAi = Boolean(aiConfig.provider !== 'local' && aiConfig.apiKey.trim());
+  const activeDataSourceMode = resolveDataSourceMode(
+    activeProject.isDemo,
+    hasLiveGa4 && activeGa4.source === 'ga4_live'
+  );
 
   const localTaxonomy = useMemo(
     () =>
@@ -1095,38 +1131,41 @@ export function App() {
           industry: values.industry,
         });
 
-        const newLocalId = `local-${Date.now()}`;
-        const newProj: ProjectRecord = {
-          id: newLocalId,
-          isDemo: true,
-          name: values.name,
-          url: auditResult.url || values.url,
-          goal: values.goal,
-          industry: values.industry,
-          ga4PropertyId: ga4Config.propertyId.trim() || undefined,
-          monthlyVisitors: values.monthlyVisitors,
-          baselineConversionRate: values.baselineConversionRate,
-          avgOrderValue: values.avgOrderValue,
-          auditScore: auditResult.auditScore,
-          auditSummary: auditResult.auditSummary,
-        };
-
-        let report: Ga4ReportResult = makeFallbackGa4(newProj);
+        let liveReport: Ga4ReportResult | null = null;
         if (hasLiveGa4) {
           try {
-            report = await requestGa4Report({
+            const fetched = await requestGa4Report({
               propertyId: ga4Config.propertyId.trim(),
               accessToken: ga4Config.accessToken.trim(),
               pagePath: ga4Config.pagePath.trim() || '/',
               goal: values.goal,
-              monthlyVisitors: values.monthlyVisitors,
-              baselineConversionRate: values.baselineConversionRate,
               useSandbox: false,
             });
+            if (fetched.source === 'ga4_live') {
+              liveReport = fetched;
+            }
           } catch {
             notify('Auditoria concluída. Não foi possível ler o GA4 ao vivo agora.', 'info');
           }
         }
+
+        const newLocalId = `local-${Date.now()}`;
+        const newProj: ProjectRecord = {
+          id: newLocalId,
+          isDemo: false,
+          name: values.name,
+          url: auditResult.url || values.url,
+          goal: values.goal,
+          industry: values.industry,
+          ga4PropertyId: liveReport?.propertyId || ga4Config.propertyId.trim() || undefined,
+          monthlyVisitors: liveReport ? liveReport.sessions : 0,
+          baselineConversionRate: liveReport ? liveReport.conversionRate : 0,
+          avgOrderValue: 0,
+          auditScore: auditResult.auditScore,
+          auditSummary: auditResult.auditSummary,
+        };
+
+        const report: Ga4ReportResult = liveReport ?? makeFallbackGa4(newProj);
 
         setLocalProjects((prev) => ({ ...prev, [newLocalId]: newProj }));
         setAuditsByProject((prev) => ({ ...prev, [newLocalId]: auditResult }));
@@ -1214,17 +1253,44 @@ export function App() {
         accessToken: ga4Config.accessToken.trim(),
         pagePath: ga4Config.pagePath.trim() || '/',
         goal: activeProject.goal,
-        monthlyVisitors: activeProject.monthlyVisitors,
-        baselineConversionRate: activeProject.baselineConversionRate,
         useSandbox: false,
       });
       setGa4ByProject((prev) => ({ ...prev, [activeProject.id]: report }));
-      notify(
-        report.source === 'ga4_live'
-          ? 'Dados do Google Analytics 4 atualizados!'
-          : report.note || 'Exibindo dados demonstrativos.',
-        report.source === 'ga4_live' ? 'success' : 'info'
-      );
+      if (report.source === 'ga4_live') {
+        const patch = {
+          monthlyVisitors: report.sessions,
+          baselineConversionRate: report.conversionRate,
+          ga4PropertyId: report.propertyId || ga4Config.propertyId.trim(),
+        };
+        if (activeProject.id.startsWith('local-')) {
+          setLocalProjects((prev) => {
+            const current = prev[activeProject.id] ?? activeProject;
+            return {
+              ...prev,
+              [activeProject.id]: {
+                ...current,
+                ...patch,
+              },
+            };
+          });
+          notify(
+            'Dados do Google Analytics 4 sincronizados! Clique em "Atualizar projeto" para salvar na sua conta.',
+            'success'
+          );
+        } else if (!activeProject.isDemo) {
+          setSavedProjects((prev) =>
+            prev.map((p) => (p.id === activeProject.id ? { ...p, ...patch } : p))
+          );
+          notify(
+            'Dados do Google Analytics 4 atualizados! Clique em "Atualizar projeto" para gravar os novos indicadores.',
+            'success'
+          );
+        } else {
+          notify('Dados do Google Analytics 4 atualizados!', 'success');
+        }
+      } else {
+        notify(report.note || 'Exibindo dados demonstrativos.', 'info');
+      }
     } catch (err) {
       notify(
         err instanceof Error ? err.message : 'Falha ao consultar o Google Analytics 4.',
@@ -1233,7 +1299,7 @@ export function App() {
     } finally {
       setIsRefreshingGa4(false);
     }
-  }, [activeProject.goal, activeProject.id, ga4Config, hasLiveGa4, notify]);
+  }, [activeProject, ga4Config, hasLiveGa4, notify]);
 
   const handleGenerateAi = useCallback(async () => {
     setIsGeneratingAi(true);
@@ -1931,6 +1997,7 @@ export function App() {
             isRefreshingGa4={isRefreshingGa4}
             isSavingProject={isSavingProject}
             hasLiveGa4={hasLiveGa4}
+            dataSourceMode={activeDataSourceMode}
             taxonomy={taxonomyResult}
             onSelectProject={handleSelectProject}
             onRunAudit={handleRunAudit}
@@ -1993,6 +2060,8 @@ export function App() {
               experiments={activeExperiments}
               activeExperimentId={activeExperimentId}
               busyExperimentId={busyExperimentId}
+              dataSourceMode={activeDataSourceMode}
+              onOpenIntegrations={() => setIntegrationsOpen(true)}
               onSelectExperiment={setActiveExperimentId}
               onUpdateExperimentLocal={handleUpdateExperimentLocal}
               onSaveExperiment={handleSaveExperiment}
@@ -2026,6 +2095,8 @@ export function App() {
               snapshots={activeSnapshots}
               taxonomyMaturityScore={taxonomyResult.maturityScore}
               isSavingSnapshot={isSavingSnapshot}
+              dataSourceMode={activeDataSourceMode}
+              onOpenIntegrations={() => setIntegrationsOpen(true)}
               onCaptureSnapshot={handleCaptureSnapshot}
               onDeleteSnapshot={handleDeleteSnapshot}
               onOpenExperiment={(expId) => {
