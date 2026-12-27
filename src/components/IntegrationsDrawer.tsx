@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { getStandaloneUrl, type Ga4OAuthResult } from '../lib/firebase';
 import type {
   AiConfigSession,
   AiProvider,
@@ -21,6 +22,7 @@ export interface IntegrationsDrawerProps {
     accessToken: string,
     useSandbox: boolean
   ) => Promise<Ga4PropertiesResponse>;
+  onConnectGa4OAuth?: () => Promise<Ga4OAuthResult>;
 }
 
 const AI_PROVIDER_OPTIONS: Array<{
@@ -54,6 +56,7 @@ export function IntegrationsDrawer({
   onSaveAi,
   onTestGa4,
   onListGa4Properties,
+  onConnectGa4OAuth,
 }: IntegrationsDrawerProps) {
   const baseId = useId();
   const [draftGa4, setDraftGa4] = useState<Ga4ConfigSession>(ga4Config);
@@ -64,6 +67,13 @@ export function IntegrationsDrawer({
   const [ga4TestResult, setGa4TestResult] = useState<{
     ok: boolean;
     message: string;
+  } | null>(null);
+  const [isConnectingGa4OAuth, setIsConnectingGa4OAuth] = useState<boolean>(false);
+  const [ga4OAuthStatus, setGa4OAuthStatus] = useState<{
+    ok: boolean;
+    message: string;
+    email?: string | null;
+    showOpenInBrowserLink?: boolean;
   } | null>(null);
   const [isLoadingGa4Props, setIsLoadingGa4Props] = useState<boolean>(false);
   const [ga4Properties, setGa4Properties] = useState<Ga4PropertySummary[]>([]);
@@ -85,6 +95,8 @@ export function IntegrationsDrawer({
       setShowGa4Token(false);
       setShowAiKey(false);
       setGa4TestResult(null);
+      setIsConnectingGa4OAuth(false);
+      setGa4OAuthStatus(null);
       setGa4Properties([]);
       setGa4PropertiesMeta(null);
       setGa4PropertiesError(null);
@@ -115,7 +127,7 @@ export function IntegrationsDrawer({
       if (e.key === 'Tab' && drawerRef.current) {
         const focusables = Array.from(
           drawerRef.current.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
           )
         );
         if (focusables.length === 0) return;
@@ -156,15 +168,13 @@ export function IntegrationsDrawer({
     }
   };
 
-  const handleListProperties = async () => {
+  const runListProperties = async (accessToken: string, useSandbox: boolean) => {
     if (!onListGa4Properties) return;
-    const trimmedToken = draftGa4.accessToken.trim();
-    const useSandbox = !trimmedToken;
     setIsLoadingGa4Props(true);
     setGa4PropertiesError(null);
     setGa4PropertiesMeta(null);
     try {
-      const response = await onListGa4Properties(trimmedToken, useSandbox);
+      const response = await onListGa4Properties(accessToken, useSandbox);
       const list = Array.isArray(response.properties) ? response.properties : [];
       setGa4Properties(list);
       setGa4PropertiesMeta({
@@ -187,6 +197,59 @@ export function IntegrationsDrawer({
     }
   };
 
+  const handleListProperties = async () => {
+    const trimmedToken = draftGa4.accessToken.trim();
+    const useSandbox = !trimmedToken;
+    await runListProperties(trimmedToken, useSandbox);
+  };
+
+  const handleConnectGa4OAuth = async () => {
+    if (!onConnectGa4OAuth || isConnectingGa4OAuth) return;
+    setIsConnectingGa4OAuth(true);
+    setGa4OAuthStatus(null);
+    setGa4TestResult(null);
+    setGa4PropertiesError(null);
+    try {
+      const result = await onConnectGa4OAuth();
+      if (result.ok && result.accessToken) {
+        const token = result.accessToken;
+        setDraftGa4((prev) => ({
+          ...prev,
+          accessToken: token,
+        }));
+        setGa4OAuthStatus({
+          ok: true,
+          email: result.email,
+          message: result.email
+            ? `Conta Google conectada (${result.email}). Acesso somente leitura ativo nesta sessão.`
+            : result.message,
+          showOpenInBrowserLink: false,
+        });
+        if (onListGa4Properties) {
+          await runListProperties(token, false);
+        }
+      } else {
+        setGa4OAuthStatus({
+          ok: false,
+          email: result.email,
+          message:
+            result.message ||
+            'Não foi possível concluir a autorização com o Google Analytics.',
+          showOpenInBrowserLink: result.showOpenInBrowserLink,
+        });
+      }
+    } catch {
+      setGa4OAuthStatus({
+        ok: false,
+        message:
+          'Não foi possível abrir o login do Google Analytics agora. Tente novamente ou use o token OAuth manual.',
+        showOpenInBrowserLink: false,
+      });
+    } finally {
+      setIsConnectingGa4OAuth(false);
+    }
+  };
+
   const handleClearGa4 = () => {
     setDraftGa4({
       propertyId: '',
@@ -194,6 +257,7 @@ export function IntegrationsDrawer({
       pagePath: '/',
     });
     setGa4TestResult(null);
+    setGa4OAuthStatus(null);
     setGa4Properties([]);
     setGa4PropertiesMeta(null);
     setGa4PropertiesError(null);
@@ -302,6 +366,109 @@ export function IntegrationsDrawer({
                 <span className="tr-badge tr-badge-info">Leitura de funil</span>
               </div>
 
+              <div className="tr-ga4-oauth-cta">
+                <div className="tr-ga4-oauth-cta-copy">
+                  <strong className="tr-ga4-oauth-cta-title">
+                    Conexão rápida com sua conta Google
+                  </strong>
+                  <p className="tr-ga4-oauth-cta-desc">
+                    Autorize acesso somente leitura ao Google Analytics 4 para listar suas propriedades e importar métricas de funil direto na sessão.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  className="tr-btn tr-btn-primary tr-ga4-oauth-cta-btn"
+                  disabled={!onConnectGa4OAuth || isConnectingGa4OAuth}
+                  aria-busy={isConnectingGa4OAuth}
+                  onClick={handleConnectGa4OAuth}
+                >
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                    <polyline points="15 3 21 3 21 9" />
+                    <line x1="10" y1="14" x2="21" y2="3" />
+                  </svg>
+                  <span>
+                    {isConnectingGa4OAuth
+                      ? 'Conectando com Google...'
+                      : 'Conectar com Google Analytics (1 clique)'}
+                  </span>
+                </button>
+
+                {!onConnectGa4OAuth && (
+                  <span className="tr-field-hint">
+                    Conexão em 1 clique indisponível neste contexto. Utilize o token OAuth manual abaixo.
+                  </span>
+                )}
+
+                {ga4OAuthStatus && (
+                  <div
+                    className={`tr-status-banner tr-ga4-oauth-status ${
+                      ga4OAuthStatus.ok ? 'tr-status-ok' : 'tr-status-warn'
+                    }`}
+                    role={ga4OAuthStatus.ok ? 'status' : 'alert'}
+                    aria-live="polite"
+                  >
+                    <div className="tr-ga4-oauth-status-body">
+                      {ga4OAuthStatus.ok ? (
+                        <svg
+                          width="18"
+                          height="18"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+                          <polyline points="22 4 12 14.01 9 11.01" />
+                        </svg>
+                      ) : (
+                        <svg
+                          width="18"
+                          height="18"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <circle cx="12" cy="12" r="10" />
+                          <line x1="12" y1="8" x2="12" y2="12" />
+                          <line x1="12" y1="16" x2="12.01" y2="16" />
+                        </svg>
+                      )}
+                      <span>{ga4OAuthStatus.message}</span>
+                    </div>
+
+                    {ga4OAuthStatus.showOpenInBrowserLink && (
+                      <a
+                        className="tr-btn tr-btn-gold tr-btn-sm tr-ga4-oauth-open-link"
+                        href={getStandaloneUrl()}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Abrir no navegador
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="tr-field">
                 <label className="tr-label" htmlFor={`${baseId}-ga4-property`}>
                   Property ID
@@ -319,43 +486,50 @@ export function IntegrationsDrawer({
                 />
               </div>
 
-              <div className="tr-field">
-                <label className="tr-label" htmlFor={`${baseId}-ga4-token`}>
-                  OAuth Access Token (opcional)
-                </label>
-                <div className="tr-input-group">
-                  <input
-                    id={`${baseId}-ga4-token`}
-                    className="tr-input"
-                    type={showGa4Token ? 'text' : 'password'}
-                    autoComplete="off"
-                    placeholder="ya29.a0..."
-                    value={draftGa4.accessToken}
-                    onChange={(e) =>
-                      setDraftGa4((prev) => ({
-                        ...prev,
-                        accessToken: e.target.value,
-                      }))
-                    }
-                  />
-                  <button
-                    type="button"
-                    className="tr-btn tr-btn-ghost tr-input-toggle"
-                    aria-pressed={showGa4Token}
-                    aria-label={
-                      showGa4Token
-                        ? 'Ocultar token OAuth do GA4'
-                        : 'Mostrar token OAuth do GA4'
-                    }
-                    onClick={() => setShowGa4Token((v) => !v)}
-                  >
-                    {showGa4Token ? 'Ocultar' : 'Mostrar'}
-                  </button>
+              <details className="tr-advanced-token-box">
+                <summary className="tr-advanced-token-summary">
+                  Usar token OAuth manualmente (avançado)
+                </summary>
+                <div className="tr-advanced-token-content">
+                  <div className="tr-field">
+                    <label className="tr-label" htmlFor={`${baseId}-ga4-token`}>
+                      OAuth Access Token (opcional)
+                    </label>
+                    <div className="tr-input-group">
+                      <input
+                        id={`${baseId}-ga4-token`}
+                        className="tr-input"
+                        type={showGa4Token ? 'text' : 'password'}
+                        autoComplete="off"
+                        placeholder="ya29.a0..."
+                        value={draftGa4.accessToken}
+                        onChange={(e) =>
+                          setDraftGa4((prev) => ({
+                            ...prev,
+                            accessToken: e.target.value,
+                          }))
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="tr-btn tr-btn-ghost tr-input-toggle"
+                        aria-pressed={showGa4Token}
+                        aria-label={
+                          showGa4Token
+                            ? 'Ocultar token OAuth do GA4'
+                            : 'Mostrar token OAuth do GA4'
+                        }
+                        onClick={() => setShowGa4Token((v) => !v)}
+                      >
+                        {showGa4Token ? 'Ocultar' : 'Mostrar'}
+                      </button>
+                    </div>
+                    <span className="tr-field-hint">
+                      Sem token informado, a TupiniRocket utiliza dados de demonstração realistas para o caminho configurado.
+                    </span>
+                  </div>
                 </div>
-                <span className="tr-field-hint">
-                  Sem token informado, a TupiniRocket utiliza dados de demonstração realistas para o caminho configurado.
-                </span>
-              </div>
+              </details>
 
               <div className="tr-field">
                 <label className="tr-label" htmlFor={`${baseId}-ga4-path`}>

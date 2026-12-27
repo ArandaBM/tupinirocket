@@ -3,6 +3,7 @@ import {
   EXPERIMENT_STATUS_LABELS,
   type ExperimentProposal,
   type ExperimentStatus,
+  type Ga4ExperimentResultsResponse,
   type GuardrailMatrixRequest,
   type GuardrailMatrixResult,
   type MultiVariantRequest,
@@ -12,12 +13,15 @@ import {
   type SequentialTestResult,
 } from '../types/growth';
 import { AbCalculator } from './AbCalculator';
+import { ErrorBoundary } from './ErrorBoundary';
 import { VariantPreview } from './VariantPreview';
 import {
+  IconAlert,
   IconCheck,
   IconDatabase,
   IconExperimentar,
   IconPlus,
+  IconRefresh,
   IconSave,
   IconSplit,
   IconTrash,
@@ -56,6 +60,9 @@ export interface ExperimentarViewProps {
   onEvaluateMultiVariant?: (req: MultiVariantRequest) => Promise<MultiVariantResult>;
   onEvaluateGuardrails?: (req: GuardrailMatrixRequest) => Promise<GuardrailMatrixResult>;
   onNotify: (message: string, tone?: 'success' | 'info' | 'error') => void;
+  liveExperimentData?: Ga4ExperimentResultsResponse | null;
+  isSyncingExperiment?: boolean;
+  onSyncGa4Experiment?: (experiment: ExperimentProposal) => Promise<void> | void;
 }
 
 function getStatusBadgeClass(status: ExperimentStatus): string {
@@ -92,6 +99,9 @@ export function ExperimentarView({
   onEvaluateMultiVariant,
   onEvaluateGuardrails,
   onNotify,
+  liveExperimentData = null,
+  isSyncingExperiment = false,
+  onSyncGa4Experiment,
 }: ExperimentarViewProps) {
   const [newTitle, setNewTitle] = useState('');
   const [showNewInput, setShowNewInput] = useState(false);
@@ -399,6 +409,20 @@ export function ExperimentarView({
                   onConnectGa4={onOpenIntegrations}
                   compact
                 />
+                {effectiveMode === 'ga4_live' && onSyncGa4Experiment ? (
+                  <button
+                    type="button"
+                    className="tr-btn tr-btn-ghost tr-btn-sm"
+                    disabled={isSyncingExperiment}
+                    aria-busy={isSyncingExperiment}
+                    onClick={() => onSyncGa4Experiment(activeExperiment)}
+                  >
+                    <IconRefresh size={15} />
+                    {isSyncingExperiment
+                      ? 'Sincronizando...'
+                      : 'Sincronizar experimento no GA4'}
+                  </button>
+                ) : null}
                 {effectiveMode !== 'integration_required' &&
                 activeExperiment.controlVisitors > 0 &&
                 activeExperiment.variantVisitors > 0 ? (
@@ -411,6 +435,42 @@ export function ExperimentarView({
                 ) : null}
               </div>
             </div>
+
+            {liveExperimentData?.source === 'ga4_dimensions_missing' ? (
+              <div
+                className="tr-note-banner tr-mb-4"
+                role="status"
+                aria-live="polite"
+                style={{
+                  flexDirection: 'column',
+                  alignItems: 'flex-start',
+                  gap: '8px',
+                  overflowWrap: 'anywhere',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+                  <IconAlert size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <span>{liveExperimentData.note}</span>
+                </div>
+                {liveExperimentData.setupInstructions &&
+                liveExperimentData.setupInstructions.length > 0 ? (
+                  <ol
+                    style={{
+                      margin: 0,
+                      paddingLeft: '1.25rem',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '4px',
+                      lineHeight: 1.45,
+                    }}
+                  >
+                    {liveExperimentData.setupInstructions.map((step, idx) => (
+                      <li key={idx}>{step}</li>
+                    ))}
+                  </ol>
+                ) : null}
+              </div>
+            ) : null}
 
             {effectiveMode === 'integration_required' ? (
               <IntegrationRequiredCard
@@ -520,23 +580,26 @@ export function ExperimentarView({
           />
 
           {onEvaluateSequential && onEvaluateMultiVariant && onEvaluateGuardrails ? (
-            <Suspense
-              fallback={
-                <div className="tr-card tr-loading-card" role="status">
-                  Carregando laboratório estatístico avançado...
-                </div>
-              }
-            >
-              <AdvancedStatsLab
-                experiment={activeExperiment}
-                baselineRatePct={baselineRatePct}
-                dataSourceMode={effectiveMode}
-                onOpenIntegrations={onOpenIntegrations}
-                onEvaluateSequential={onEvaluateSequential}
-                onEvaluateMultiVariant={onEvaluateMultiVariant}
-                onEvaluateGuardrails={onEvaluateGuardrails}
-              />
-            </Suspense>
+            <ErrorBoundary compact sectionName="Laboratório Estatístico">
+              <Suspense
+                fallback={
+                  <div className="tr-card tr-loading-card" role="status">
+                    Carregando laboratório estatístico avançado...
+                  </div>
+                }
+              >
+                <AdvancedStatsLab
+                  experiment={activeExperiment}
+                  baselineRatePct={baselineRatePct}
+                  dataSourceMode={effectiveMode}
+                  liveExperimentData={liveExperimentData}
+                  onOpenIntegrations={onOpenIntegrations}
+                  onEvaluateSequential={onEvaluateSequential}
+                  onEvaluateMultiVariant={onEvaluateMultiVariant}
+                  onEvaluateGuardrails={onEvaluateGuardrails}
+                />
+              </Suspense>
+            </ErrorBoundary>
           ) : null}
         </>
       )}

@@ -69,10 +69,35 @@ function clampPct(value: number): number {
   return Math.max(0, Math.min(100, Math.round(value)));
 }
 
+type ExtendedCwvSource = 'crux_field' | 'lighthouse_lab' | 'heuristic_fallback';
+
+type ExtendedCwvHealth = CwvHealthEstimate & {
+  source?: ExtendedCwvSource;
+  performanceScore?: number;
+  inpMs?: number;
+  cls?: number;
+};
+
 function getCwvBadgeClass(grade: CwvHealthEstimate['perfGrade']): string {
   if (grade === 'Bom') return 'tr-badge tr-badge-green';
   if (grade === 'Precisa melhorar') return 'tr-badge tr-badge-gold';
   return 'tr-badge tr-badge-alert';
+}
+
+function getCwvSourceBadge(source?: ExtendedCwvSource): {
+  label: string;
+  className: string;
+} | null {
+  if (source === 'crux_field') {
+    return { label: 'CrUX (Campo Real)', className: 'tr-badge tr-badge-green' };
+  }
+  if (source === 'lighthouse_lab') {
+    return { label: 'Lighthouse (Lab)', className: 'tr-badge tr-badge-blue' };
+  }
+  if (source === 'heuristic_fallback') {
+    return { label: 'Estimativa HTML', className: 'tr-badge tr-badge-gold' };
+  }
+  return null;
 }
 
 function getWinnerBadge(winner: 'primary' | 'competitor' | 'tie') {
@@ -162,16 +187,29 @@ function renderSummaryCard(
 }
 
 function renderCwvCard(page: CompetitivePageSummary, roleLabel: string, isPrimary: boolean) {
-  const { cwv } = page;
+  const cwv = page.cwv as ExtendedCwvHealth;
   const badgeClass = getCwvBadgeClass(cwv.perfGrade);
+  const sourceBadge = getCwvSourceBadge(cwv.source);
+  const hasScore =
+    typeof cwv.performanceScore === 'number' &&
+    Number.isFinite(cwv.performanceScore);
+  const hasInp = typeof cwv.inpMs === 'number' && Number.isFinite(cwv.inpMs);
+  const hasCls = typeof cwv.cls === 'number' && Number.isFinite(cwv.cls);
+  const isLiveLcp =
+    cwv.source === 'crux_field' || cwv.source === 'lighthouse_lab';
 
   return (
     <article className="tr-comp-cwv-card">
       <div className="tr-comp-cwv-head">
         <div>
-          <span className={`tr-badge ${isPrimary ? 'tr-badge-blue' : 'tr-badge-navy'}`}>
-            {roleLabel}
-          </span>
+          <div className="tr-comp-cwv-badges">
+            <span className={`tr-badge ${isPrimary ? 'tr-badge-blue' : 'tr-badge-navy'}`}>
+              {roleLabel}
+            </span>
+            {sourceBadge && (
+              <span className={sourceBadge.className}>{sourceBadge.label}</span>
+            )}
+          </div>
           <h4 className="tr-comp-cwv-title">{page.name || page.title || roleLabel}</h4>
         </div>
 
@@ -183,9 +221,27 @@ function renderCwvCard(page: CompetitivePageSummary, roleLabel: string, isPrimar
 
       <dl className="tr-comp-cwv-metrics">
         <div className="tr-comp-cwv-metric">
-          <dt>LCP estimado</dt>
+          <dt>{isLiveLcp ? 'LCP' : 'LCP estimado'}</dt>
           <dd>{formatLcpSeconds(cwv.estimatedLcpMs)}</dd>
         </div>
+        {hasScore && (
+          <div className="tr-comp-cwv-metric">
+            <dt>Score PSI</dt>
+            <dd>{Math.round(cwv.performanceScore!)}/100</dd>
+          </div>
+        )}
+        {hasInp && (
+          <div className="tr-comp-cwv-metric">
+            <dt>INP</dt>
+            <dd>{Math.round(Math.max(0, cwv.inpMs!))} ms</dd>
+          </div>
+        )}
+        {hasCls && (
+          <div className="tr-comp-cwv-metric">
+            <dt>CLS</dt>
+            <dd>{Math.max(0, cwv.cls!).toFixed(2).replace('.', ',')}</dd>
+          </div>
+        )}
         <div className="tr-comp-cwv-metric">
           <dt>Peso HTML</dt>
           <dd>{formatKb(cwv.htmlWeightKb)}</dd>
@@ -217,6 +273,7 @@ export function CompetitorComparePanel({
   const [competitorName, setCompetitorName] = useState('');
   const [competitorHtml, setCompetitorHtml] = useState('');
   const [showHtmlInput, setShowHtmlInput] = useState(false);
+  const [includeLiveCwv, setIncludeLiveCwv] = useState(false);
 
   const [loadingMode, setLoadingMode] = useState<'url' | 'demo' | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -238,6 +295,7 @@ export function CompetitorComparePanel({
   const nameInputId = `${baseId}-competitor-name`;
   const htmlInputId = `${baseId}-competitor-html`;
   const htmlPanelId = `${baseId}-html-panel`;
+  const liveCwvToggleId = `${baseId}-live-cwv-toggle`;
 
   const isLoading = loadingMode !== null;
 
@@ -260,7 +318,7 @@ export function CompetitorComparePanel({
     setLoadingMode('url');
 
     try {
-      const response = await onCompare({
+      const requestPayload = {
         primaryUrl: primaryAudit.url || project.url,
         primaryAudit,
         competitorUrl: normalizedUrl || undefined,
@@ -268,7 +326,9 @@ export function CompetitorComparePanel({
         competitorName: competitorName.trim() || undefined,
         goal: project.goal,
         useDemoCompetitor: false,
-      });
+        includeLiveCwv,
+      } as CompetitiveCompareRequest & { includeLiveCwv?: boolean };
+      const response = await onCompare(requestPayload);
       setResult(response);
       setPromotedIds({});
       setLiveStatus('Comparação competitiva concluída.');
@@ -291,12 +351,14 @@ export function CompetitorComparePanel({
     setLoadingMode('demo');
 
     try {
-      const response = await onCompare({
+      const requestPayload = {
         primaryUrl: primaryAudit.url || project.url,
         primaryAudit,
         goal: project.goal,
         useDemoCompetitor: true,
-      });
+        includeLiveCwv,
+      } as CompetitiveCompareRequest & { includeLiveCwv?: boolean };
+      const response = await onCompare(requestPayload);
       setResult(response);
       setPromotedIds({});
       setLiveStatus('Benchmark do segmento gerado com sucesso.');
@@ -411,6 +473,23 @@ export function CompetitorComparePanel({
               )}
             </button>
           </div>
+        </div>
+
+        <div className="tr-comp-cwv-toggle">
+          <label className="tr-comp-cwv-toggle-label" htmlFor={liveCwvToggleId}>
+            <input
+              id={liveCwvToggleId}
+              type="checkbox"
+              className="tr-comp-cwv-checkbox"
+              checked={includeLiveCwv}
+              onChange={(e) => setIncludeLiveCwv(e.target.checked)}
+              disabled={isLoading}
+            />
+            <span>Incluir Core Web Vitals reais (PageSpeed / CrUX)</span>
+          </label>
+          <span className="tr-muted-xs">
+            Desativado por padrão para comparação instantânea; ative para consultar CrUX/PageSpeed ao vivo.
+          </span>
         </div>
 
         <div className="tr-comp-html-toggle-row">
@@ -652,7 +731,12 @@ export function CompetitorComparePanel({
           <div className="tr-comp-section">
             <div className="tr-comp-section-head">
               <h4 className="tr-comp-section-title">
-                Saúde de Performance &amp; Core Web Vitals (Estimado)
+                {(result.primary.cwv as ExtendedCwvHealth).source === 'crux_field' ||
+                (result.primary.cwv as ExtendedCwvHealth).source === 'lighthouse_lab' ||
+                (result.competitor.cwv as ExtendedCwvHealth).source === 'crux_field' ||
+                (result.competitor.cwv as ExtendedCwvHealth).source === 'lighthouse_lab'
+                  ? 'Saúde de Performance & Core Web Vitals'
+                  : 'Saúde de Performance & Core Web Vitals (Estimado)'}
               </h4>
             </div>
 

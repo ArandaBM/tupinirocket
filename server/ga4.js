@@ -180,6 +180,23 @@ const STEP_LABELS = {
   newsletter_signup: 'Newsletter assinada',
 };
 
+const ECOMMERCE_PROFILES = {
+  checkout: { orderRatioMin: 1, orderRatioMax: 1, ticketMin: 279, ticketMax: 419 },
+  saas_trial: { orderRatioMin: 0.18, orderRatioMax: 0.26, ticketMin: 449, ticketMax: 689 },
+  demo_booking: { orderRatioMin: 0.14, orderRatioMax: 0.22, ticketMin: 2490, ticketMax: 3890 },
+  leads: { orderRatioMin: 0.08, orderRatioMax: 0.14, ticketMin: 980, ticketMax: 1580 },
+  engagement: { orderRatioMin: 0.025, orderRatioMax: 0.05, ticketMin: 79, ticketMax: 139 },
+};
+
+function sanitizeErrorDetail(rawText, token) {
+  if (!rawText) return '';
+  let text = String(rawText);
+  if (token) {
+    text = text.split(token).join('[REDIGIDO]');
+  }
+  return text.replace(/\s+/g, ' ').trim().slice(0, 180);
+}
+
 function round(value, decimals = 2) {
   if (!Number.isFinite(value)) return 0;
   const factor = 10 ** decimals;
@@ -342,6 +359,15 @@ export function buildSandboxGa4Report({
   const existingSet = new Set(existingEvents.map((e) => e.eventName));
   const missingKeyGaps = blueprint.expectedEvents.filter((name) => !existingSet.has(name));
 
+  const ecomProfile = ECOMMERCE_PROFILES[safeGoal] || ECOMMERCE_PROFILES.leads;
+  const orderRatio =
+    ecomProfile.orderRatioMin + rng() * (ecomProfile.orderRatioMax - ecomProfile.orderRatioMin);
+  const transactions = Math.max(1, Math.round(conversions * orderRatio));
+  const baseTicket =
+    ecomProfile.ticketMin + rng() * (ecomProfile.ticketMax - ecomProfile.ticketMin);
+  const purchaseRevenue = round(transactions * baseTicket, 2);
+  const avgOrderValue = transactions > 0 ? round(purchaseRevenue / transactions, 2) : 0;
+
   return {
     source: 'sandbox_demo',
     propertyId: propertyId && String(propertyId).trim() ? String(propertyId).trim() : 'sandbox-demo',
@@ -354,6 +380,12 @@ export function buildSandboxGa4Report({
     engagementRate,
     avgEngagementSeconds,
     bounceRate,
+    ecommerce: {
+      currency: 'BRL',
+      purchaseRevenue,
+      transactions,
+      avgOrderValue,
+    },
     dailySeries,
     funnel,
     existingEvents,
@@ -422,7 +454,8 @@ async function runGa4ApiQuery(propertyId, accessToken, body) {
         404,
       );
     }
-    const detail = apiMessage ? ` (${apiMessage.slice(0, 180)})` : '';
+    const safeDetail = sanitizeErrorDetail(apiMessage, accessToken);
+    const detail = safeDetail ? ` (${safeDetail})` : '';
     throw new Ga4Error(
       `O GA4 retornou erro HTTP ${response.status}${detail}.`,
       'GA4_API_ERROR',
@@ -485,6 +518,14 @@ export async function fetchGa4Report({
     );
   }
 
+  if (/[\r\n]/.test(cleanToken)) {
+    throw new Ga4Error(
+      'Formato de token OAuth inválido. Remova quebras de linha e tente novamente.',
+      'GA4_INVALID_TOKEN',
+      400,
+    );
+  }
+
   const dimensionFilter =
     safePath !== '/'
       ? {
@@ -499,8 +540,8 @@ export async function fetchGa4Report({
         }
       : undefined;
 
-  // 3 consultas paralelas à GA4 Data API v1beta (agregados 30d, série diária 14d, eventos 30d).
-  const [summaryData, dailyData, eventsData] = await Promise.all([
+  // 4 consultas paralelas à GA4 Data API v1beta (agregados 30d, série diária 14d, eventos 30d e e-commerce resiliente).
+  const [summaryData, dailyData, eventsData, ecommerceData] = await Promise.all([
     runWithMetricFallback(cleanPropertyId, cleanToken, (convMetric) => ({
       dateRanges: [{ startDate: '29daysAgo', endDate: 'today' }],
       metrics: [
@@ -536,6 +577,15 @@ export async function fetchGa4Report({
       limit: 30,
       ...(dimensionFilter ? { dimensionFilter } : {}),
     })),
+    runGa4ApiQuery(cleanPropertyId, cleanToken, {
+      dateRanges: [{ startDate: '29daysAgo', endDate: 'today' }],
+      metrics: [
+        { name: 'purchaseRevenue' },
+        { name: 'transactions' },
+        { name: 'averagePurchaseRevenue' },
+      ],
+      ...(dimensionFilter ? { dimensionFilter } : {}),
+    }).catch(() => null),
   ]);
 
   const summaryRow = summaryData?.rows?.[0];
@@ -590,6 +640,22 @@ export async function fetchGa4Report({
           },
         ]);
 
+  const ecommerceRow = ecommerceData?.rows?.[0];
+  const rawCurrency =
+    typeof ecommerceData?.metadata?.currencyCode === 'string'
+      ? ecommerceData.metadata.currencyCode.trim().toUpperCase()
+      : '';
+  const currency = /^[A-Z]{3}$/.test(rawCurrency) ? rawCurrency : 'BRL';
+  const purchaseRevenue = round(Math.max(0, getMetricNum(ecommerceRow, 0)), 2);
+  const transactions = Math.max(0, Math.round(getMetricNum(ecommerceRow, 1)));
+  const rawAvgOrderValue = round(Math.max(0, getMetricNum(ecommerceRow, 2)), 2);
+  const avgOrderValue =
+    rawAvgOrderValue > 0
+      ? rawAvgOrderValue
+      : transactions > 0
+        ? round(purchaseRevenue / transactions, 2)
+        : 0;
+
   return {
     source: 'ga4_live',
     propertyId: cleanPropertyId,
@@ -602,6 +668,12 @@ export async function fetchGa4Report({
     engagementRate,
     avgEngagementSeconds,
     bounceRate,
+    ecommerce: {
+      currency,
+      purchaseRevenue,
+      transactions,
+      avgOrderValue,
+    },
     dailySeries,
     funnel,
     existingEvents,

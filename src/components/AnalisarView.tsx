@@ -7,6 +7,7 @@ import {
   type CompetitiveGapHypothesis,
   type Ga4ReportResult,
   type PageAuditResult,
+  type PageSpeedCwvResult,
   type ProjectRecord,
   type TaxonomyAuditResult,
 } from '../types/growth';
@@ -28,6 +29,11 @@ import {
   type DataSourceMode,
 } from './IntegrationGateBanner';
 
+import { ErrorBoundary } from './ErrorBoundary';
+
+const PageSpeedCwvCard = lazy(() =>
+  import('./PageSpeedCwvCard').then((m) => ({ default: m.PageSpeedCwvCard }))
+);
 const CompetitorComparePanel = lazy(() =>
   import('./CompetitorComparePanel').then((m) => ({ default: m.CompetitorComparePanel }))
 );
@@ -65,6 +71,12 @@ export interface AnalisarViewProps {
   onCompareUrls?: (req: CompetitiveCompareRequest) => Promise<CompetitiveCompareResult>;
   onPromoteGapToExperiment?: (gap: CompetitiveGapHypothesis) => Promise<void> | void;
   onNotify?: (msg: string, tone?: 'success' | 'info' | 'error') => void;
+  cwvResult?: PageSpeedCwvResult | null;
+  cwvStrategy?: 'mobile' | 'desktop';
+  isMeasuringCwv?: boolean;
+  cwvError?: string | null;
+  onChangeCwvStrategy?: (strategy: 'mobile' | 'desktop') => void;
+  onMeasureCwv?: (strategy?: 'mobile' | 'desktop') => Promise<void> | void;
 }
 
 function getScoreMeta(score: number): { label: string; className: string; color: string } {
@@ -127,6 +139,12 @@ export function AnalisarView({
   onCompareUrls,
   onPromoteGapToExperiment,
   onNotify,
+  cwvResult = null,
+  cwvStrategy = 'mobile',
+  isMeasuringCwv = false,
+  cwvError = null,
+  onChangeCwvStrategy,
+  onMeasureCwv,
 }: AnalisarViewProps) {
   const [showAuditForm, setShowAuditForm] = useState(false);
   const [mode, setMode] = useState<'url' | 'html'>('url');
@@ -1046,6 +1064,28 @@ export function AnalisarView({
         </>
       )}
 
+      {onMeasureCwv && onChangeCwvStrategy ? (
+        <ErrorBoundary compact sectionName="Core Web Vitals">
+          <Suspense
+            fallback={
+              <div className="tr-card tr-loading-card" role="status">
+                Carregando diagnóstico de Core Web Vitals...
+              </div>
+            }
+          >
+            <PageSpeedCwvCard
+              url={audit.url || activeProject.url}
+              cwv={cwvResult}
+              isLoading={isMeasuringCwv}
+              error={cwvError}
+              strategy={cwvStrategy}
+              onChangeStrategy={onChangeCwvStrategy}
+              onMeasure={() => onMeasureCwv(cwvStrategy)}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      ) : null}
+
       {effectiveMode === 'integration_required' ? (
         <IntegrationRequiredCard
           compact
@@ -1065,21 +1105,23 @@ export function AnalisarView({
       ) : null}
 
       {onCompareUrls ? (
-        <Suspense
-          fallback={
-            <div className="tr-card tr-loading-card" role="status">
-              Carregando comparativo competitivo...
-            </div>
-          }
-        >
-          <CompetitorComparePanel
-            project={activeProject}
-            primaryAudit={audit}
-            onCompare={onCompareUrls}
-            onPromoteGapToExperiment={onPromoteGapToExperiment ?? (() => {})}
-            onNotify={onNotify ?? (() => {})}
-          />
-        </Suspense>
+        <ErrorBoundary compact sectionName="Comparador de Concorrentes">
+          <Suspense
+            fallback={
+              <div className="tr-card tr-loading-card" role="status">
+                Carregando comparativo competitivo...
+              </div>
+            }
+          >
+            <CompetitorComparePanel
+              project={activeProject}
+              primaryAudit={audit}
+              onCompare={onCompareUrls}
+              onPromoteGapToExperiment={onPromoteGapToExperiment ?? (() => {})}
+              onNotify={onNotify ?? (() => {})}
+            />
+          </Suspense>
+        </ErrorBoundary>
       ) : null}
     </section>
   );

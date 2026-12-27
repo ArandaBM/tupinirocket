@@ -105,6 +105,13 @@ export interface Ga4ExistingEvent {
   isKeyEvent: boolean;
 }
 
+export interface Ga4EcommerceSummary {
+  currency: string;
+  purchaseRevenue: number;
+  transactions: number;
+  avgOrderValue: number;
+}
+
 export interface Ga4ReportResult {
   source: 'ga4_live' | 'sandbox_demo';
   propertyId: string;
@@ -117,11 +124,87 @@ export interface Ga4ReportResult {
   engagementRate: number; // 0..100
   avgEngagementSeconds: number;
   bounceRate: number; // 0..100
+  ecommerce?: Ga4EcommerceSummary;
   dailySeries: Ga4DailyPoint[];
   funnel: Ga4FunnelStep[];
   existingEvents: Ga4ExistingEvent[];
   missingKeyGaps: string[];
   note?: string;
+}
+
+export interface Ga4ExperimentArm {
+  variantId: string;
+  label: string;
+  visitors: number;
+  conversions: number;
+  conversionRatePct: number;
+}
+
+export interface Ga4ExperimentGuardrail {
+  id: string;
+  name: string;
+  unit: string;
+  direction: 'lower_is_better' | 'higher_is_better';
+  controlValue: number;
+  variantValue: number;
+  pValue: number;
+  maxAllowedDegradationPct: number;
+}
+
+export interface Ga4ExperimentResultsRequest {
+  propertyId?: string;
+  experimentKey?: string;
+  conversionEvent?: string;
+  pagePath?: string;
+  guardrailEvents?: string[];
+  goal?: BusinessGoal;
+  useSandbox?: boolean;
+}
+
+export interface Ga4ExperimentResultsResponse {
+  source: 'ga4_live' | 'ga4_dimensions_missing' | 'sandbox_demo';
+  propertyId: string;
+  experimentKey: string;
+  conversionEvent: string;
+  dateRangeLabel: string;
+  arms: Ga4ExperimentArm[];
+  control: { visitors: number; conversions: number };
+  variant: { visitors: number; conversions: number };
+  guardrails: Ga4ExperimentGuardrail[];
+  setupInstructions?: string[];
+  note: string;
+}
+
+export type PageSpeedCwvSource =
+  | 'crux_field'
+  | 'lighthouse_lab'
+  | 'heuristic_fallback';
+
+export interface PageSpeedCwvOpportunity {
+  id: string;
+  title: string;
+  savingsMs: number;
+}
+
+export interface PageSpeedCwvRequest {
+  url: string;
+  strategy?: 'mobile' | 'desktop';
+}
+
+export interface PageSpeedCwvResult {
+  url: string;
+  strategy: 'mobile' | 'desktop';
+  source: PageSpeedCwvSource;
+  performanceScore: number;
+  lcpMs: number;
+  inpMs: number;
+  cls: number;
+  fcpMs: number;
+  ttfbMs: number;
+  grade: 'Bom' | 'Precisa melhorar' | 'Crítico';
+  opportunities: PageSpeedCwvOpportunity[];
+  fetchedAt: string;
+  note: string;
 }
 
 export interface TrackingEventParameter {

@@ -1,0 +1,89 @@
+name: TupiniRocket CD (Cloud Run)
+
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        description: 'Região do Cloud Run'
+        required: false
+        default: 'us-east1'
+        type: string
+      service:
+        description: 'Nome do serviço no Cloud Run'
+        required: false
+        default: 'tupinirocket'
+        type: string
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: tupinirocket-cd-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify_and_deploy:
+    name: Verify Quality & Deploy Cloud Run
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck & build frontend
+        run: npm run build
+
+      - name: Run unit & integration tests
+        run: npm test
+
+      - name: Run frontend UI regression tests
+        run: npm run test:ui
+
+      - name: Lint Firestore security rules
+        run: npm run lint:rules
+
+      - name: Check CD secrets configuration
+        id: check_secrets
+        env:
+          GCP_WIF_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SA_EMAIL: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+        run: |
+          if [ -n "$GCP_WIF_PROVIDER" ] && [ -n "$GCP_SA_EMAIL" ] && [ -n "$GCP_PROJECT_ID" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "Secrets de Workload Identity Federation encontrados; seguindo para deploy."
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Deploy ignorado (secrets pendentes)::Configure GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_SERVICE_ACCOUNT e GCP_PROJECT_ID nos secrets do repositório para habilitar deploy automático no Cloud Run."
+          fi
+
+      - name: Authenticate to Google Cloud (WIF)
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Deploy to Cloud Run
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+          service: ${{ inputs.service || 'tupinirocket' }}
+          region: ${{ inputs.region || 'us-east1' }}
+          source: .
+          flags: '--allow-unauthenticated --max=1 --no-cpu-boost --labels=managed-by=github-actions'

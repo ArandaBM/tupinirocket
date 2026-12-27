@@ -157,6 +157,89 @@ export async function signInWithGoogle(): Promise<SignInResult> {
   }
 }
 
+export interface Ga4OAuthResult {
+  ok: boolean;
+  accessToken: string | null;
+  email?: string | null;
+  showOpenInBrowserLink: boolean;
+  message: string;
+}
+
+export async function connectGoogleAnalyticsOAuth(): Promise<Ga4OAuthResult> {
+  if (normalizeLocalhostForAuth()) {
+    return {
+      ok: false,
+      accessToken: null,
+      email: null,
+      showOpenInBrowserLink: false,
+      message: 'Ajustando endereço para concluir a conexão com o Google Analytics...',
+    };
+  }
+
+  const provider = new GoogleAuthProvider();
+  provider.addScope('https://www.googleapis.com/auth/analytics.readonly');
+  provider.setCustomParameters({ prompt: 'consent select_account' });
+
+  try {
+    const credential = await signInWithPopup(auth, provider);
+    const accessToken =
+      GoogleAuthProvider.credentialFromResult(credential)?.accessToken ?? null;
+    const email = credential.user?.email ?? null;
+
+    if (!accessToken) {
+      return {
+        ok: false,
+        accessToken: null,
+        email,
+        showOpenInBrowserLink: false,
+        message:
+          'O Google concluiu o login, mas não retornou o token de leitura do Analytics. Tente novamente autorizando a permissão solicitada.',
+      };
+    }
+
+    return {
+      ok: true,
+      accessToken,
+      email,
+      showOpenInBrowserLink: false,
+      message: email
+        ? `Conectado como ${email}.`
+        : 'Conta Google conectada com permissão de leitura do Analytics.',
+    };
+  } catch (err: unknown) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code: unknown }).code)
+        : '';
+
+    const needsStandalone = POPUP_FALLBACK_CODES.has(code) || isEmbeddedContext();
+    let message =
+      'Não foi possível conectar ao Google Analytics agora. Tente novamente ou informe o token OAuth manualmente.';
+
+    if (code === 'auth/popup-blocked') {
+      message =
+        'A janela de autorização foi bloqueada pelo navegador. Abra em uma nova aba para conectar ou informe o token OAuth manualmente.';
+    } else if (
+      code === 'auth/popup-closed-by-user' ||
+      code === 'auth/cancelled-popup-request'
+    ) {
+      message =
+        'Autorização cancelada antes de concluir. Tente novamente ou abra diretamente no navegador.';
+    } else if (code === 'auth/unauthorized-domain') {
+      message =
+        'Este endereço precisa ser aberto diretamente no navegador para autorizar o Google Analytics.';
+    }
+
+    return {
+      ok: false,
+      accessToken: null,
+      email: null,
+      showOpenInBrowserLink: needsStandalone,
+      message,
+    };
+  }
+}
+
 export async function signOutUser(): Promise<void> {
   await signOut(auth);
 }

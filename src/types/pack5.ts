@@ -29,6 +29,10 @@ export interface CwvHealthEstimate {
   mobileReadinessScore: number;
   perfGrade: 'Bom' | 'Precisa melhorar' | 'Crítico';
   cwvNote: string;
+  source?: 'crux_field' | 'lighthouse_lab' | 'heuristic_fallback';
+  inpMs?: number;
+  cls?: number;
+  performanceScore?: number;
 }
 
 export interface CompetitivePageSummary {
@@ -70,6 +74,7 @@ export interface CompetitiveCompareRequest {
   competitorName?: string;
   goal: BusinessGoal;
   useDemoCompetitor?: boolean;
+  includeLiveCwv?: boolean;
 }
 
 export interface CompetitiveCompareResult {

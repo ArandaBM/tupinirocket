@@ -11,7 +11,9 @@
 <p align="center">
   <a href="https://tupinirocket.cloud.run"><strong>Acessar demo ao vivo → tupinirocket.cloud.run</strong></a>
   ·
-  <a href="https://tupinirocket-v7njx4bevq-ue.a.run.app">Espelho (.run.app)</a>
+  <a href="https://tupinirocket.cloud.run/api/docs">OpenAPI Explorer (18 rotas)</a>
+  ·
+  <a href="docs/ADR.md">ADRs de Arquitetura</a>
   ·
   <a href="brand/README.md">Guia de Marca</a>
 </p>
@@ -20,10 +22,11 @@
   <img src="https://github.com/ArandaBM/tupinirocket/actions/workflows/ci.yml/badge.svg" alt="TupiniRocket CI" />
   <img src="https://img.shields.io/badge/Node.js-22_ESM-2D6237?style=flat-square" alt="Node.js 22 ESM" />
   <img src="https://img.shields.io/badge/React-19_+_TypeScript-1565AA?style=flat-square" alt="React 19 + TypeScript" />
-  <img src="https://img.shields.io/badge/Vite-Code_Splitting_(136.4_kB)-082137?style=flat-square" alt="Vite Code Splitting" />
-  <img src="https://img.shields.io/badge/OpenAPI-3.1.0_(16_rotas)-1565AA?style=flat-square" alt="OpenAPI 3.1.0" />
+  <img src="https://img.shields.io/badge/OpenAPI-3.1.0_(18_rotas)-1565AA?style=flat-square" alt="OpenAPI 3.1.0 (18 rotas)" />
+  <img src="https://img.shields.io/badge/Testes-99%2F99_Aprovados_(79_API_+_20_UI)-2D6237?style=flat-square" alt="Testes 99/99 aprovados" />
+  <img src="https://img.shields.io/badge/Seguran%C3%A7a-CSP_%2B_HSTS_%2B_COOP-082137?style=flat-square" alt="CSP + HSTS + COOP" />
+  <img src="https://img.shields.io/badge/Integra%C3%A7%C3%B5es-GA4_1--Click_OAuth_%2B_PageSpeed_CWV-1565AA?style=flat-square" alt="GA4 1-Click OAuth + PageSpeed CWV" />
   <img src="https://img.shields.io/badge/Firestore_Rules-Audit_4%2F5-2D6237?style=flat-square" alt="Firestore Rules 4/5" />
-  <img src="https://img.shields.io/badge/Testes-63%2F63_Aprovados-2D6237?style=flat-square" alt="Testes 63/63 aprovados" />
   <img src="https://img.shields.io/badge/UX-Mobile--First_390px-FFB511?style=flat-square&labelColor=082137" alt="Mobile-First 390px" />
 </p>
 
@@ -37,7 +40,19 @@ Gestores, Product Owners (POs) e profissionais de dados frequentemente enfrentam
 2. **Instrumentação Incompleta:** dificuldade em mapear eventos customizados em `snake_case`, gatilhos, parâmetros e empacotar tudo para o Google Tag Manager.
 3. **Baixo Rigor Estatístico:** testes encerrados cedo demais, com viés de amostra (SRM) não detectado ou interpretados sem tamanho amostral, perda esperada ou distribuição posterior Bayesiana.
 
-O **TupiniRocket** unifica esse ciclo ponta a ponta com **modo sandbox pronto para demonstração** (3 cenários realistas: **PulseCRM**, **VerdeCasa** e **FalaPro**) e **conectores reais** para GA4 Data API, auditoria de URL e IA generativa.
+O **TupiniRocket** unifica esse ciclo ponta a ponta com **modo sandbox pronto para demonstração** (3 cenários realistas: **PulseCRM**, **VerdeCasa** e **FalaPro**) e **conectores reais** para GA4 Data/Admin API (com OAuth 1-clique), PageSpeed Insights / CrUX, auditoria de URL e IA generativa.
+
+---
+
+## Showcase Visual da Plataforma
+
+Capturas reais do ambiente publicado em [`https://tupinirocket.cloud.run`](https://tupinirocket.cloud.run):
+
+| Pilar 1 — Analisar & Funil GA4 (Desktop `1280×800`) | Pilar 3 — Laboratório Estatístico Staff & Guardrails |
+| :---: | :---: |
+| ![Pilar 1 — Analisar](docs/screenshots/desktop-analisar.png) | ![Pilar 3 — Matriz de Guardrails](docs/screenshots/desktop-experimentar.png) |
+| **Mobile-First (`390×844`) + Bottom Tab Bar** | **Explorer OpenAPI `3.1.0` Autocontido (18 rotas)** |
+| ![Mobile-First 390px](docs/screenshots/mobile-390.png) | ![OpenAPI 3.1.0 Explorer](docs/screenshots/openapi-docs.png) |
 
 ---
 
@@ -65,11 +80,13 @@ flowchart LR
 ## 3. Arquitetura Híbrida
 
 - **Frontend:** React 19, Vite 6, TypeScript (`strict: true`) e Vanilla CSS utilizando exclusivamente os tokens oficiais `--tr-*` de `brand/tokens/brand.css` e fonte local `Inter`.
-- **Backend:** Node.js 22 (ES Modules) + Express 4 em [server.js](server.js) (`export function createApp()`), observabilidade (`requestId` + logs JSON estruturados para Cloud Logging), *rate limiting* sliding-window em memória e **16 endpoints REST** documentados em **OpenAPI `3.1.0`** (`/api/openapi.json` e explorer interativo autocontido em `/api/docs`).
+- **Backend:** Node.js 22 (ES Modules) + Express 4 em [server.js](server.js) (`export function createApp()`), observabilidade (`requestId` + logs JSON estruturados para Cloud Logging), *rate limiting* sliding-window em memória e **18 endpoints REST** documentados em **OpenAPI `3.1.0`** (`/api/openapi.json` e explorer interativo autocontido em `/api/docs`).
+- **Resiliência & Hardening HTTP:** `securityHeadersMiddleware` ([server/middleware.js](server/middleware.js)) com **`Content-Security-Policy`**, **`Cross-Origin-Opener-Policy: same-origin-allow-popups`** (compatível com Firebase `signInWithPopup`), **`Strict-Transport-Security`** (HTTPS/Cloud Run), `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy` e `Permissions-Policy`. No frontend, `ErrorBoundary` global e por módulo lazy com recuperação em 1 clique.
 - **Integrações Híbridas:**
-  - **GA4 Data API v1beta & Admin API (`server/ga4.js`, `server/ga4Admin.js`):** consulta ao vivo de métricas/funil e listagem assistida de propriedades GA4 (`accountSummaries`) via `x-ga4-access-token` de sessão — com modo sandbox realista.
+  - **GA4 Data API v1beta, Admin API & Experimentos (`server/ga4.js`, `server/ga4Admin.js`, `server/ga4Experiments.js`):** conexão **OAuth 1-clique** (`analytics.readonly`), listagem assistida de propriedades (`accountSummaries`), receita/ticket médio (`purchaseRevenue`, `transactions`, `averagePurchaseRevenue`) e leitura ao vivo de `experiment_impression` + guardrails (com detecção `ga4_dimensions_missing` e guia passo a passo).
+  - **Core Web Vitals reais — PageSpeed Insights / CrUX (`server/pagespeed.js`):** medição de **LCP, INP, CLS, FCP e TTFB** com **validação anti-SSRF pré-fetch**, cache TTL 10 min (máx. 100 entradas) e fallback heurístico gracioso (incluindo integração opcional `includeLiveCwv` no comparador competitivo).
   - **Auditoria de Taxonomia GA4 (`server/taxonomy.js`):** cruza eventos ativos no GA4 contra o plano aprovado, mede higiene `snake_case`, cobertura nas 4 etapas e gera `maturityScore` (0–100).
-  - **CRO Competitivo & Laboratório de Copy (`server/competitive.js`, `server/copyLab.js`):** comparação anti-SSRF em 5 eixos com proxy de Core Web Vitals, diff de Martech, gaps priorizados em ICE e geração de 3 frameworks CRO.
+  - **CRO Competitivo & Laboratório de Copy (`server/competitive.js`, `server/copyLab.js`):** comparação anti-SSRF em 5 eixos com CWV estimado ou real, diff de Martech, gaps priorizados em ICE e geração de 3 frameworks CRO.
   - **Exportador GTM v2 (`server/gtm.js`), BigQuery SQL (`server/bigquery.js`) e Split-Test A/B (`server/splittest.js`):** container `exportFormatVersion: 2`, 4 queries Standard SQL (`UNNEST` tipado + SRM + anti-SQLi) e script A/B com versão **GTM Custom HTML ES5 estrito**.
   - **Crawler Anti-SSRF (`server/crawler.js`):** parsing estrutural com `cheerio` bloqueando IPs privados, loopback, link-local, metadata e IPv6 interno em cada requisição e hop de redirect.
   - **IA Plugável (`server/ai.js`):** **Gemini 2.5 Flash** e **OpenAI gpt-4o-mini** via headers de sessão (`x-ai-provider`, `x-ai-api-key`), com fallback determinístico transparente.
@@ -86,8 +103,9 @@ flowchart LR
   - **Compartilhamento público com minimização de dados:** `sharedReports/{slug}` é estritamente privado do dono (6 campos, sem leitura pública); a projeção `publicReports/{slug}` contém apenas os 5 campos públicos (`title`, `isPublic`, `payloadJson` validado como `{...}`, `createdAt`, `updatedAt`) — **zero `ownerId`, zero `projectId`**, `list: false` e slug CSPRNG (`~142,9` bits).
   - **Exclusão em cascata atômica:** `deleteProject` remove `trackingEvents`, `experiments`, `auditSnapshots`, `publicReports` e `sharedReports` na ordem correta de autorização pré-batch.
   - Checagem completa de schema (`hasAll`, `hasOnly`), invariantes (`iceScore == impact * confidence * ease`, `conversions <= visitors`, `implementedEventsCount <= totalEventsCount`), `serverTimestamp` (`request.time`), `isValidUrl` endurecida e catch-all `deny-all`.
-- **Segurança de credenciais:** chaves de IA e tokens OAuth do GA4 ficam **apenas na memória da sessão React** — nunca gravados em banco de dados, `localStorage`, `sessionStorage` ou logs do servidor.
-- **Anti-SSRF rigoroso:** bloqueia `localhost`, `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.169.254` (metadata), `::1`, `fc00::/7`, `fe80::/10` e `::ffff:*` mapeados antes de cada requisição e hop de redirect (incluindo URLs de concorrentes).
+- **Segurança de credenciais:** chaves de IA, PSI e tokens OAuth do GA4 ficam **apenas na memória da sessão React** — nunca gravados em banco de dados, `localStorage`, `sessionStorage` ou logs do servidor.
+- **Anti-SSRF rigoroso:** bloqueia `localhost`, `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.169.254` (metadata), `::1`, `fc00::/7`, `fe80::/10` e `::ffff:*` mapeados antes de cada requisição e hop de redirect (incluindo URLs de concorrentes e PageSpeed Insights).
+- **Decisões de Arquitetura:** veja os 6 registros técnicos em [`docs/ADR.md`](docs/ADR.md).
 
 ---
 
@@ -103,10 +121,11 @@ flowchart LR
 
 ## 6. Performance, CI/CD & Experiência Mobile-First
 
-- **Code-Splitting (Vite):** chunk principal enxuto em **136,40 kB** (**40,31 kB** gzip), **0 erros TS, 0 avisos Vite**, com todos os módulos avançados em *lazy chunks* (`AdvancedStatsLab` 37,11 kB, `ExecutiveReportModal` 35,71 kB, `SplitTestModal` 22,96 kB, `BigQuerySqlModal` 18,51 kB, `CompetitorComparePanel` 17,86 kB, `SharedReportView` 16,84 kB, `GtmExportModal` 15,57 kB, `EvolutionTimelineCard` 12,63 kB, `ShareReportModal` 11,82 kB, `CopyLabModal` 9,56 kB).
-- **CI/CD (GitHub Actions):** workflow [.github/workflows/ci.yml](.github/workflows/ci.yml) executando `npm ci`, `npm run build`, `npm test` e `npm run lint:rules` em todo push/PR para `main`.
-- **OpenAPI `3.1.0` & Observabilidade:** documentação interativa autocontida (zero CDN) em [`/api/docs`](https://tupinirocket.cloud.run/api/docs) e spec em `/api/openapi.json`, com `X-Request-Id`, logs JSON estruturados e *rate limiting* sliding-window em memória.
-- **Mobile-First validado em `390×844` e Desktop em `1280×800`:** header compacto (`57px`), **Bottom Tab Bar** fixa, tabelas empilhadas em cards, impressão A4 dedicada (`@media print` + `print-color-adjust: exact`) e **zero overflow horizontal** nos 4 pilares e `/api/docs`.
+- **Code-Splitting (Vite):** chunk principal enxuto em **152,50 kB** (**44,77 kB** gzip), **0 erros TS, 0 avisos Vite**, com módulos avançados em *lazy chunks* (`AdvancedStatsLab`, `ExecutiveReportModal`, `SplitTestModal`, `BigQuerySqlModal`, `CompetitorComparePanel`, `PageSpeedCwvCard`, `SharedReportView`, `GtmExportModal`, `EvolutionTimelineCard`, `ShareReportModal`, `CopyLabModal`).
+- **CI (GitHub Actions):** workflow [.github/workflows/ci.yml](.github/workflows/ci.yml) executando `npm ci`, `npm run build`, `npm test` (**79 testes backend**), `npm run test:ui` (**20 testes UI com Vitest + Testing Library**) e `npm run lint:rules` em todo push/PR para `main`.
+- **CD (Cloud Run via WIF):** workflow [.github/workflows/cd-cloud-run.yml](.github/workflows/cd-cloud-run.yml) pronto para deploy contínuo em `us-east1` por tags `v*` ou disparo manual usando **Workload Identity Federation** (zero chaves JSON estáticas).
+- **OpenAPI `3.1.0` & SEO Social:** documentação interativa autocontida (zero CDN) em [`/api/docs`](https://tupinirocket.cloud.run/api/docs), spec em `/api/openapi.json`, card social Open Graph / Twitter (`public/og-image.png`, `1200×630`), `robots.txt` e `sitemap.xml`.
+- **Mobile-First validado em `390×844` e Desktop em `1280×800`:** header compacto, **Bottom Tab Bar** fixa, tabelas empilhadas em cards, impressão A4 dedicada (`@media print` + `print-color-adjust: exact`) e **zero overflow horizontal** nos 4 pilares e `/api/docs`.
 
 ---
 
@@ -139,9 +158,10 @@ npm run dev              # Vite em http://localhost:5173 com proxy /api -> :8080
 
 ### Testes e lint de segurança
 ```bash
-npm test                 # Suíte completa: 63/63 (51 unitários + 12 integração HTTP)
-npm run test:unit        # Apenas testes unitários (engine, pack5, pack6, pack7)
+npm test                 # Backend completo: 79/79 (62 unitários + 17 integração HTTP)
+npm run test:unit        # Apenas testes unitários (engine, pack5, pack6, pack7, pack8)
 npm run test:integration # Apenas testes de integração HTTP (api.integration.test.mjs)
+npm run test:ui          # Testes de regressão UI (Vitest + Testing Library): 20/20
 npm run lint:rules       # Valida firestore.rules com @firebase/eslint-plugin-security-rules
 ```
 
@@ -152,12 +172,24 @@ Substitua `firebase-applet-config.json` pela configuração pública do seu Web 
 
 ## 9. Desenvolvimento com Multi-Agentes
 
-O **TupiniRocket** foi evoluído por times paralelos especializados + um **Time de Integração, Compatibilidade & Auditoria de Segurança**, com modelos dimensionados por responsabilidade:
+O **TupiniRocket** foi evoluído por ondas paralelas de subagentes especializados com capacidade de processamento alocada pela complexidade da tarefa:
 
-- **Time Pacote 4 (`pro` + `flash`):** observabilidade (`server/middleware.js`), OpenAPI `3.1.0` + `/api/docs` (`server/openapi.js`), GitHub Actions CI e **12 testes de integração HTTP**.
-- **Time Pacote 5 (`pro` + `flash`):** comparador competitivo anti-SSRF + CWV (`server/competitive.js`, `CompetitorComparePanel.tsx`) e Laboratório de Copy CRO (`server/copyLab.js`, `CopyLabModal.tsx`).
-- **Time Pacote 6 (`pro` + `flash`):** GA4 Admin API (`server/ga4Admin.js`), snapshots históricos SVG (`EvolutionTimelineCard.tsx`) e links públicos sem `ownerId`/`projectId` (`ShareReportModal.tsx`, `SharedReportView.tsx`, `pack6Firestore.ts`).
-- **Time Pacote 7 (`pro` + `flash`):** estatística nível Staff (`server/statsAdvanced.js`: mSPRT, A/B/C/n Holm/FDR + Bayesiano, Matriz de Guardrails) e `AdvancedStatsLab.tsx`.
-- **Time de Integração & Compatibilidade (`pro`):** unificação `server.js`, `App.tsx`, views, `BrandIcons.tsx`, CSS tokens `--tr-*` e remediação de segurança Firestore (`sharedReports` privado + `publicReports` público).
-- **Firestore Rules Auditor (`pro`, somente leitura):** auditorias independentes de `firestore.rules` e alinhamento de cliente/blueprint.
-- **Live Site Visual QA (`browser`, `flash`):** validação real em `https://tupinirocket.cloud.run` e `/api/docs` em desktop (`1280×800`) e mobile (`390×844`).
+| Time / Onda | Modelo | Responsabilidade |
+| --- | --- | --- |
+| **Pacotes 4–7 & Integração** | `pro` + `flash` | OpenAPI `3.1.0`, CRO competitivo, Copy Lab, GA4 Admin, histórico SVG, links públicos sem UID, estatística Staff (`mSPRT`, A/B/C/n, Guardrails) e auditoria Firestore `4/5` |
+| **Pacote A — Backend Integrations** | `pro` | E-commerce GA4 (`server/ga4.js`), `server/ga4Experiments.js` (`ga4_dimensions_missing`), `server/pagespeed.js` (anti-SSRF + cache TTL) e `includeLiveCwv` |
+| **Pacote A — Frontend OAuth & CWV** | `flash` | GA4 OAuth 1-clique (`firebase.ts`, `IntegrationsDrawer.tsx`), `PageSpeedCwvCard.tsx`, `CompetitorComparePanel.tsx` e `src/styles/pack8.css` |
+| **Pacote B — Security & UI Tests** | `pro` | `securityHeadersMiddleware` (CSP, COOP, HSTS), `ErrorBoundary.tsx`, Vitest + **20 testes de regressão UI** |
+| **Pacote C — Brand OG & SEO** | `flash` | Card social `public/og-image.png` (`1200×630`), meta tags OG/Twitter em `index.html`, `robots.txt` e `sitemap.xml` |
+| **Pacote C — Docs & DevOps** | coordenador* | [`LICENSE`](LICENSE) (MIT), [`docs/ADR.md`](docs/ADR.md) (6 ADRs) e [`.github/workflows/cd-cloud-run.yml`](.github/workflows/cd-cloud-run.yml) |
+| **Integração Onda 2 (Backend + Frontend)** | `pro` (×2) | Conexão das 18 rotas, OpenAPI `3.1.0`, CI, `tests/pack8.test.mjs`, integração de tipos/views/`ErrorBoundary` |
+| **Live Site Visual QA & Screenshots** | `browser` (`flash`) | QA real em `https://tupinirocket.cloud.run` e `/api/docs` (`1280×800` + `390×844`) e captura das 4 screenshots deste showcase |
+
+*\*Inicialmente atribuído a `flash_lite`; finalizado diretamente pelo coordenador após falso positivo de filtro no texto padrão da licença.*
+
+---
+
+## 10. Licença
+
+Distribuído sob a licença **MIT** — consulte [`LICENSE`](LICENSE) para mais detalhes. A tipografia `Inter` em `brand/fonts/` e `public/brand/fonts/` segue a **SIL Open Font License 1.1** ([`brand/fonts/OFL.txt`](brand/fonts/OFL.txt)).
+

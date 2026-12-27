@@ -1,6 +1,8 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 
 let server;
 let baseUrl;
@@ -604,5 +606,101 @@ test('12. Erros padronizados (400 INVALID_JSON, 404 NOT_FOUND) e rate limiter is
     assert.equal(r3.json?.code, 'RATE_LIMIT_EXCEEDED');
   } finally {
     await closeServer(rlServer);
+  }
+});
+
+test('13. GET /api/health retorna Content-Security-Policy e Cross-Origin-Opener-Policy', async () => {
+  const res = await requestHttp(`${baseUrl}/api/health`);
+
+  assert.equal(res.status, 200);
+  assert.ok(
+    res.headers['content-security-policy'],
+    'Header content-security-policy deve estar presente',
+  );
+  assert.match(String(res.headers['content-security-policy']), /default-src 'self'/);
+  assert.equal(
+    res.headers['cross-origin-opener-policy'],
+    'same-origin-allow-popups',
+  );
+});
+
+test('14. GET /api/openapi.json lista exatamente 18 operações REST incluindo experimentos GA4 e PageSpeed CWV', async () => {
+  const res = await requestHttp(`${baseUrl}/api/openapi.json`);
+
+  assert.equal(res.status, 200);
+  assert.ok(res.json?.paths && typeof res.json.paths === 'object');
+
+  const httpMethods = new Set(['get', 'post', 'put', 'patch', 'delete']);
+  const operations = [];
+  for (const [routePath, pathItem] of Object.entries(res.json.paths)) {
+    for (const method of Object.keys(pathItem || {})) {
+      if (httpMethods.has(method.toLowerCase())) {
+        operations.push(`${method.toUpperCase()} ${routePath}`);
+      }
+    }
+  }
+
+  assert.equal(
+    operations.length,
+    18,
+    `Esperado exatamente 18 operações REST no OpenAPI, recebido ${operations.length}: ${operations.join(', ')}`,
+  );
+  assert.ok(operations.includes('POST /api/ga4/experiments'));
+  assert.ok(operations.includes('POST /api/pagespeed/cwv'));
+  assert.ok(res.json?.components?.securitySchemes?.psiApiKey);
+  assert.ok(
+    res.json.paths['/api/compare-urls']?.post?.requestBody?.content?.['application/json']?.schema
+      ?.properties?.includeLiveCwv,
+  );
+  assert.ok(
+    res.json.paths['/api/ga4/report']?.post?.responses?.['200']?.content?.['application/json']
+      ?.schema?.properties?.ecommerce,
+  );
+});
+
+test('15. POST /api/ga4/experiments em modo sandbox retorna 200 com braços, control, variant e guardrails', async () => {
+  const res = await requestHttp(`${baseUrl}/api/ga4/experiments`, {
+    method: 'POST',
+    body: {
+      useSandbox: true,
+      experimentKey: 'exp_hero_cta',
+      conversionEvent: 'generate_lead',
+      goal: 'leads',
+      pagePath: '/',
+    },
+  });
+
+  assert.equal(res.status, 200);
+  assert.equal(res.json?.source, 'sandbox_demo');
+  assert.ok(Array.isArray(res.json?.arms) && res.json.arms.length >= 2);
+  assert.ok(res.json?.control && typeof res.json.control.visitors === 'number');
+  assert.ok(res.json?.variant && typeof res.json.variant.visitors === 'number');
+  assert.ok(Array.isArray(res.json?.guardrails) && res.json.guardrails.length === 3);
+});
+
+test('16. POST /api/pagespeed/cwv bloqueia http://169.254.169.254/ com HTTP 400 (anti-SSRF)', async () => {
+  const res = await requestHttp(`${baseUrl}/api/pagespeed/cwv`, {
+    method: 'POST',
+    body: {
+      url: 'http://169.254.169.254/',
+      strategy: 'mobile',
+    },
+  });
+
+  assert.equal(res.status, 400);
+  assert.equal(res.json?.code, 'SSRF_BLOCKED');
+  assert.ok(res.json?.error);
+});
+
+test('17. Serve /robots.txt, /sitemap.xml e /og-image.png com HTTP 200 quando dist/ existir', async (t) => {
+  const distDir = path.resolve(process.cwd(), 'dist');
+  if (!fs.existsSync(distDir)) {
+    t.skip('dist/ ainda não foi compilado neste ambiente.');
+    return;
+  }
+
+  for (const assetPath of ['/robots.txt', '/sitemap.xml', '/og-image.png']) {
+    const res = await requestHttp(`${baseUrl}${assetPath}`);
+    assert.equal(res.status, 200, `Esperado HTTP 200 para ${assetPath}`);
   }
 });

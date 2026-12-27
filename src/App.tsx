@@ -10,12 +10,15 @@ import {
   fetchGa4Properties,
   generateCopyLabVariations,
   requestAiRecommendations,
+  requestGa4ExperimentResults,
   requestGa4Report,
   requestPageAudit,
+  requestPageSpeedCwv,
   testGa4Connection,
 } from './lib/api';
 import {
   auth,
+  connectGoogleAnalyticsOAuth,
   getStandaloneUrl,
   isEmbeddedContext,
   signInWithGoogle,
@@ -57,8 +60,10 @@ import {
   type ExperimentProposal,
   type FunnelStage,
   type Ga4ConfigSession,
+  type Ga4ExperimentResultsResponse,
   type Ga4ReportResult,
   type PageAuditResult,
+  type PageSpeedCwvResult,
   type PillarId,
   type ProjectRecord,
   type SharedReportPayload,
@@ -148,6 +153,48 @@ const GOAL_KEY_EVENT_HINTS: Record<BusinessGoal, string> = {
   demo_booking: 'demo_booked',
   engagement: 'article_complete',
 };
+
+const GA4_GOAL_CONVERSION_EVENTS: Record<BusinessGoal, string> = {
+  checkout: 'purchase',
+  saas_trial: 'sign_up',
+  demo_booking: 'demo_booked',
+  leads: 'generate_lead',
+  engagement: 'newsletter_signup',
+};
+
+function slugifyExperimentKey(raw: string): string {
+  const slug = raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 64);
+  return slug || 'exp_principal';
+}
+
+function deriveConversionEvent(
+  primaryMetric: string | undefined,
+  goal: BusinessGoal
+): string {
+  const fallback = GA4_GOAL_CONVERSION_EVENTS[goal] || 'generate_lead';
+  const raw = (primaryMetric || '').trim();
+  if (!raw) return fallback;
+  if (/^[a-z][a-z0-9_]{1,39}$/i.test(raw)) {
+    return raw.toLowerCase();
+  }
+  const normalized = raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9_]+/g, '_');
+  if (/(compra|purchase|pedido|receita|checkout)/.test(normalized)) return 'purchase';
+  if (/(trial|cadastro|sign_up|signup|registro)/.test(normalized)) return 'sign_up';
+  if (/(demo|agendament|booked|reuniao)/.test(normalized)) return 'demo_booked';
+  if (/(newsletter|inscric)/.test(normalized)) return 'newsletter_signup';
+  if (/(lead|formulario|contato)/.test(normalized)) return 'generate_lead';
+  return fallback;
+}
 
 function validateTaxonomyEventName(eventName: string): { valid: boolean; reason?: string } {
   const name = eventName.trim();
@@ -718,6 +765,14 @@ export function App() {
   const [isCreatingShareLink, setIsCreatingShareLink] = useState(false);
   const [busyEventId, setBusyEventId] = useState<string | null>(null);
   const [busyExperimentId, setBusyExperimentId] = useState<string | null>(null);
+  const [cwvByProject, setCwvByProject] = useState<Record<string, PageSpeedCwvResult>>({});
+  const [cwvStrategy, setCwvStrategy] = useState<'mobile' | 'desktop'>('mobile');
+  const [isMeasuringCwv, setIsMeasuringCwv] = useState(false);
+  const [cwvErrorByProject, setCwvErrorByProject] = useState<Record<string, string | null>>({});
+  const [liveExperimentDataById, setLiveExperimentDataById] = useState<
+    Record<string, Ga4ExperimentResultsResponse>
+  >({});
+  const [isSyncingExperimentId, setIsSyncingExperimentId] = useState<string | null>(null);
 
   // Notificações toast
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -1066,6 +1121,7 @@ export function App() {
     setAuditsByProject((prev) => ({ ...prev, [newId]: activeAudit }));
     setGa4ByProject((prev) => ({ ...prev, [newId]: activeGa4 }));
     setAiMetaByProject((prev) => ({ ...prev, [newId]: activeAiMeta }));
+    setCwvByProject((prev) => (prev[oldId] ? { ...prev, [newId]: prev[oldId] } : prev));
 
     // Preserva rascunhos da sessão no novo projeto real
     const existingDraftEvents = draftEventsByProject[oldId] ?? [];
@@ -1160,7 +1216,10 @@ export function App() {
           ga4PropertyId: liveReport?.propertyId || ga4Config.propertyId.trim() || undefined,
           monthlyVisitors: liveReport ? liveReport.sessions : 0,
           baselineConversionRate: liveReport ? liveReport.conversionRate : 0,
-          avgOrderValue: 0,
+          avgOrderValue:
+            liveReport && (liveReport.ecommerce?.avgOrderValue ?? 0) > 0
+              ? liveReport.ecommerce!.avgOrderValue
+              : 0,
           auditScore: auditResult.auditScore,
           auditSummary: auditResult.auditSummary,
         };
@@ -1257,10 +1316,13 @@ export function App() {
       });
       setGa4ByProject((prev) => ({ ...prev, [activeProject.id]: report }));
       if (report.source === 'ga4_live') {
-        const patch = {
+        const patch: Partial<ProjectRecord> = {
           monthlyVisitors: report.sessions,
           baselineConversionRate: report.conversionRate,
           ga4PropertyId: report.propertyId || ga4Config.propertyId.trim(),
+          ...((report.ecommerce?.avgOrderValue ?? 0) > 0
+            ? { avgOrderValue: report.ecommerce!.avgOrderValue }
+            : {}),
         };
         if (activeProject.id.startsWith('local-')) {
           setLocalProjects((prev) => {
@@ -1300,6 +1362,130 @@ export function App() {
       setIsRefreshingGa4(false);
     }
   }, [activeProject, ga4Config, hasLiveGa4, notify]);
+
+  const handleMeasureCwv = useCallback(
+    async (strategyOverride?: 'mobile' | 'desktop') => {
+      const targetStrategy = strategyOverride ?? cwvStrategy;
+      const targetUrl = (activeAudit.url || activeProject.url || '').trim();
+      const projectId = activeProject.id;
+
+      if (!targetUrl) {
+        setCwvErrorByProject((prev) => ({
+          ...prev,
+          [projectId]: 'Informe uma URL válida antes de medir Core Web Vitals.',
+        }));
+        return;
+      }
+
+      setIsMeasuringCwv(true);
+      setCwvErrorByProject((prev) => ({ ...prev, [projectId]: null }));
+
+      if (activeProject.isDemo) {
+        const auditScore = Math.max(0, Math.min(100, activeAudit.auditScore || 68));
+        const trackerCount = activeAudit.detectedTrackers?.length ?? 2;
+        const isDesktop = targetStrategy === 'desktop';
+        const perfScore = Math.max(
+          42,
+          Math.min(
+            98,
+            Math.round(auditScore + (isDesktop ? 14 : 2) - Math.max(0, trackerCount - 2) * 3)
+          )
+        );
+        const lcpMs = Math.round(
+          Math.max(
+            1350,
+            Math.min(4600, (isDesktop ? 1850 : 2850) + (80 - auditScore) * 24 + trackerCount * 95)
+          )
+        );
+        const inpMs = Math.round(
+          Math.max(70, Math.min(480, (isDesktop ? 110 : 195) + trackerCount * 22))
+        );
+        const cls = Number(
+          Math.max(0.02, Math.min(0.28, (isDesktop ? 0.05 : 0.09) + (75 - auditScore) * 0.002)).toFixed(2)
+        );
+        const fcpMs = Math.round(lcpMs * 0.62);
+        const ttfbMs = isDesktop ? 340 : 480;
+        const grade: 'Bom' | 'Precisa melhorar' | 'Crítico' =
+          lcpMs <= 2500 && inpMs <= 200 && cls <= 0.1
+            ? 'Bom'
+            : lcpMs > 4000 || inpMs > 500 || cls > 0.25 || perfScore < 50
+              ? 'Crítico'
+              : 'Precisa melhorar';
+
+        setCwvByProject((prev) => ({
+          ...prev,
+          [projectId]: {
+            url: targetUrl,
+            strategy: targetStrategy,
+            source: 'heuristic_fallback',
+            performanceScore: perfScore,
+            lcpMs,
+            inpMs,
+            cls,
+            fcpMs,
+            ttfbMs,
+            grade,
+            opportunities: [
+              {
+                id: 'demo-render-blocking',
+                title: 'Reduzir scripts bloqueantes e tags síncronas no <head>',
+                savingsMs: Math.round(280 + trackerCount * 70),
+              },
+              {
+                id: 'demo-lcp-image',
+                title: 'Pré-carregar imagem/bloco principal da dobra (LCP)',
+                savingsMs: isDesktop ? 240 : 420,
+              },
+              {
+                id: 'demo-unused-js',
+                title: 'Carregar trackers de terceiros sob demanda (consentimento/idle)',
+                savingsMs: Math.round(160 + trackerCount * 45),
+              },
+            ],
+            fetchedAt: new Date().toISOString(),
+            note: 'Estimativa do cenário de demonstração (domínio fictício). Audite uma URL pública real para medir Core Web Vitals ao vivo via PageSpeed Insights / CrUX.',
+          },
+        }));
+        setIsMeasuringCwv(false);
+        notify(
+          `Estimativa Core Web Vitals (${isDesktop ? 'Desktop' : 'Mobile'}) calculada para o cenário de demonstração.`,
+          'info'
+        );
+        return;
+      }
+
+      try {
+        const result = await requestPageSpeedCwv({
+          url: targetUrl,
+          strategy: targetStrategy,
+        });
+        setCwvByProject((prev) => ({ ...prev, [projectId]: result }));
+        notify(
+          `Core Web Vitals (${targetStrategy === 'mobile' ? 'Mobile' : 'Desktop'}) medido com sucesso.`,
+          'success'
+        );
+      } catch (err) {
+        const msg =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Não foi possível medir os Core Web Vitals agora.';
+        setCwvErrorByProject((prev) => ({ ...prev, [projectId]: msg }));
+        notify(msg, 'error');
+      } finally {
+        setIsMeasuringCwv(false);
+      }
+    },
+    [
+      activeAudit.auditScore,
+      activeAudit.detectedTrackers,
+      activeAudit.url,
+      activeProject.id,
+      activeProject.isDemo,
+      activeProject.url,
+      cwvStrategy,
+      notify,
+    ]
+  );
 
   const handleGenerateAi = useCallback(async () => {
     setIsGeneratingAi(true);
@@ -1495,6 +1681,76 @@ export function App() {
       }
     },
     [activeProject.id, savedExperiments]
+  );
+
+  const handleSyncGa4Experiment = useCallback(
+    async (experiment: ExperimentProposal) => {
+      if (!hasLiveGa4) {
+        setIntegrationsOpen(true);
+        notify(
+          'Conecte sua propriedade do Google Analytics 4 em Integrações antes de sincronizar o experimento.',
+          'info'
+        );
+        return;
+      }
+
+      const experimentKey = slugifyExperimentKey(experiment.title || experiment.id);
+      const conversionEvent = deriveConversionEvent(experiment.primaryMetric, activeProject.goal);
+      setIsSyncingExperimentId(experiment.id);
+      try {
+        const res = await requestGa4ExperimentResults(
+          {
+            propertyId: ga4Config.propertyId.trim(),
+            experimentKey,
+            conversionEvent,
+            pagePath: ga4Config.pagePath.trim() || '/',
+            goal: activeProject.goal,
+            useSandbox: false,
+          },
+          ga4Config.accessToken.trim()
+        );
+
+        setLiveExperimentDataById((prev) => ({
+          ...prev,
+          [experiment.id]: res,
+        }));
+
+        if (res.source === 'ga4_live') {
+          if (res.control.visitors > 0 || res.variant.visitors > 0) {
+            handleUpdateExperimentLocal(experiment.id, {
+              controlVisitors: res.control.visitors,
+              controlConversions: res.control.conversions,
+              variantVisitors: res.variant.visitors,
+              variantConversions: res.variant.conversions,
+            });
+          }
+          notify(
+            res.arms.length > 0
+              ? `Experimento sincronizado do GA4 (${res.arms.length} braço(s) encontrado(s)).`
+              : res.note ||
+                'Leitura do GA4 concluída sem exposições registradas para este experimento.',
+            'success'
+          );
+        } else if (res.source === 'ga4_dimensions_missing') {
+          notify(
+            'As dimensões customizadas experiment_id e variant_id precisam ser registradas no GA4. Siga as instruções exibidas no experimento.',
+            'info'
+          );
+        } else {
+          notify(res.note || 'Resultados carregados em modo sandbox.', 'info');
+        }
+      } catch (err) {
+        notify(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Não foi possível sincronizar este experimento com o Google Analytics 4.',
+          'error'
+        );
+      } finally {
+        setIsSyncingExperimentId((curr) => (curr === experiment.id ? null : curr));
+      }
+    },
+    [activeProject.goal, ga4Config, handleUpdateExperimentLocal, hasLiveGa4, notify]
   );
 
   const handleUpdateExperimentScores = useCallback(
@@ -2011,6 +2267,12 @@ export function App() {
             onCompareUrls={compareCompetitorUrls}
             onPromoteGapToExperiment={handlePromoteGapToExperiment}
             onNotify={notify}
+            cwvResult={cwvByProject[activeProject.id] ?? null}
+            cwvStrategy={cwvStrategy}
+            isMeasuringCwv={isMeasuringCwv}
+            cwvError={cwvErrorByProject[activeProject.id] ?? null}
+            onChangeCwvStrategy={setCwvStrategy}
+            onMeasureCwv={handleMeasureCwv}
           />
         ) : null}
 
@@ -2074,6 +2336,23 @@ export function App() {
               onEvaluateMultiVariant={evaluateMultiVariantStats}
               onEvaluateGuardrails={evaluateGuardrailStats}
               onNotify={notify}
+              liveExperimentData={(() => {
+                const resolvedId =
+                  activeExperimentId &&
+                  activeExperiments.some((e) => e.id === activeExperimentId)
+                    ? activeExperimentId
+                    : activeExperiments[0]?.id ?? null;
+                return resolvedId ? (liveExperimentDataById[resolvedId] ?? null) : null;
+              })()}
+              isSyncingExperiment={(() => {
+                const resolvedId =
+                  activeExperimentId &&
+                  activeExperiments.some((e) => e.id === activeExperimentId)
+                    ? activeExperimentId
+                    : activeExperiments[0]?.id ?? null;
+                return Boolean(resolvedId && isSyncingExperimentId === resolvedId);
+              })()}
+              onSyncGa4Experiment={handleSyncGa4Experiment}
             />
           </Suspense>
         ) : null}
@@ -2166,6 +2445,7 @@ export function App() {
             }}
             onTestGa4={testGa4Connection}
             onListGa4Properties={(token, useSandbox) => fetchGa4Properties(token, useSandbox)}
+            onConnectGa4OAuth={connectGoogleAnalyticsOAuth}
           />
         </Suspense>
       ) : null}
