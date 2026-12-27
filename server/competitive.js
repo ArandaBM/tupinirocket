@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { auditPage } from './crawler.js';
+import { fetchPageSpeedCwv } from './pagespeed.js';
 
 const VALID_GOALS = new Set(['saas_trial', 'checkout', 'leads', 'demo_booking', 'engagement']);
 const GENERIC_CTA_REGEX = /^(clique aqui|saiba mais|enviar|submit|ok|mais|ver mais|continuar)$/i;
@@ -518,6 +519,62 @@ function estimateCwvHealth(audit, rawHtml = '') {
   };
 }
 
+function isEligibleForLiveCwv(url) {
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url.trim())) {
+    return false;
+  }
+  try {
+    const parsed = new URL(url.trim());
+    const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+    if (!host) return false;
+    if (host === 'pagina-colada.local' || host.endsWith('.local')) return false;
+    if (host === 'exemplo.com.br' || host.endsWith('.exemplo.com.br')) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function mergeLiveCwv(proxyCwv, settledResult) {
+  if (!settledResult || settledResult.status !== 'fulfilled' || !settledResult.value) {
+    return proxyCwv;
+  }
+  const live = settledResult.value;
+  const isReal = live.source === 'crux_field' || live.source === 'lighthouse_lab';
+
+  const merged = {
+    ...proxyCwv,
+    source: live.source,
+    ...(live.inpMs !== null && live.inpMs !== undefined ? { inpMs: live.inpMs } : {}),
+    ...(live.cls !== null && live.cls !== undefined ? { cls: live.cls } : {}),
+    ...(live.performanceScore !== null && live.performanceScore !== undefined
+      ? { performanceScore: live.performanceScore }
+      : {}),
+  };
+
+  if (isReal) {
+    if (Number.isFinite(live.lcpMs) && live.lcpMs > 0) {
+      merged.estimatedLcpMs = Math.round(live.lcpMs);
+    }
+    if (live.grade) {
+      merged.perfGrade = live.grade;
+    }
+    const sourceLabel = live.source === 'crux_field' ? 'CrUX (campo real)' : 'Lighthouse (lab)';
+    const lcpText = `${(merged.estimatedLcpMs / 1000).toFixed(2)}s`;
+    const inpText = Number.isFinite(live.inpMs) ? `, INP ${live.inpMs}ms` : '';
+    const clsText = Number.isFinite(live.cls) ? `, CLS ${live.cls.toFixed(2)}` : '';
+    const scoreText = Number.isFinite(live.performanceScore)
+      ? `, score ${live.performanceScore}/100`
+      : '';
+    merged.cwvNote = clip(
+      `${sourceLabel}: LCP ${lcpText}${inpText}${clsText}${scoreText} (${merged.perfGrade}). Peso HTML proxy de ${proxyCwv.htmlWeightKb} KB e ${proxyCwv.trackerWeightCount} tracker(s).`,
+      280,
+    );
+  }
+
+  return merged;
+}
+
 function scoreValueProp(audit) {
   let score = 0;
   if (audit.title) score += 15;
@@ -952,6 +1009,8 @@ export async function comparePages({
   competitorName,
   goal = 'leads',
   useDemoCompetitor = false,
+  includeLiveCwv = false,
+  psiApiKey,
 } = {}) {
   const safeGoal = normalizeGoal(goal);
   const hasPrimaryHtml = typeof primaryHtml === 'string' && primaryHtml.trim().length > 0;
@@ -1008,8 +1067,28 @@ export async function comparePages({
   competitor.mode = compMode;
   const resolvedCompetitorName = deriveCompetitorName(competitorName, competitorRaw);
 
-  const primaryCwv = estimateCwvHealth(primary, hasPrimaryHtml ? primaryHtml : '');
-  const competitorCwv = estimateCwvHealth(competitor, hasCompetitorHtml ? competitorHtml : '');
+  let primaryCwv = estimateCwvHealth(primary, hasPrimaryHtml ? primaryHtml : '');
+  let competitorCwv = estimateCwvHealth(competitor, hasCompetitorHtml ? competitorHtml : '');
+
+  if (includeLiveCwv === true) {
+    const primaryTarget = isEligibleForLiveCwv(primary.url) ? primary.url : null;
+    const competitorTarget =
+      competitor.mode !== 'demo_snapshot' && isEligibleForLiveCwv(competitor.url)
+        ? competitor.url
+        : null;
+
+    const [primaryLive, competitorLive] = await Promise.allSettled([
+      primaryTarget
+        ? fetchPageSpeedCwv({ url: primaryTarget, strategy: 'mobile', apiKey: psiApiKey })
+        : Promise.resolve(null),
+      competitorTarget
+        ? fetchPageSpeedCwv({ url: competitorTarget, strategy: 'mobile', apiKey: psiApiKey })
+        : Promise.resolve(null),
+    ]);
+
+    primaryCwv = mergeLiveCwv(primaryCwv, primaryLive);
+    competitorCwv = mergeLiveCwv(competitorCwv, competitorLive);
+  }
 
   const axes = buildAxes(
     primary,

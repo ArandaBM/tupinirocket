@@ -104,6 +104,46 @@ export function requestContextMiddleware(req, res, next) {
   next();
 }
 
+export const CONTENT_SECURITY_POLICY =
+  "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com https://*.firebaseapp.com https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.googleusercontent.com https://lh3.googleusercontent.com; font-src 'self' data:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com wss://*.firebaseio.com; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://apis.google.com; object-src 'none'; base-uri 'self'; frame-ancestors 'self'";
+
+function isHttpsRequest(req) {
+  if (req?.secure) return true;
+  if (process.env.K_SERVICE) return true;
+  const rawProto = req?.headers?.['x-forwarded-proto'];
+  const protoHeader = Array.isArray(rawProto) ? rawProto[0] : rawProto;
+  if (typeof protoHeader === 'string') {
+    const firstProto = protoHeader.split(',')[0].trim().toLowerCase();
+    if (firstProto === 'https') return true;
+  }
+  return false;
+}
+
+/**
+ * Middleware de cabeçalhos de segurança HTTP (hardening compatível com Firebase Auth e Cloud Run).
+ * - Define COOP `same-origin-allow-popups` para preservar o fluxo `signInWithPopup`.
+ * - Ativa HSTS somente em requisições HTTPS ou quando executando no Cloud Run (`K_SERVICE`).
+ */
+export function securityHeadersMiddleware(req, res, next) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader(
+    'Permissions-Policy',
+    'camera=(), microphone=(), geolocation=(), interest-cohort=()'
+  );
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  if (isHttpsRequest(req)) {
+    res.setHeader(
+      'Strict-Transport-Security',
+      'max-age=31536000; includeSubDomains'
+    );
+  }
+  res.setHeader('Content-Security-Policy', CONTENT_SECURITY_POLICY);
+
+  return next();
+}
+
 /**
  * Cria middleware de rate limiting sliding-window em memória por IP.
  * - Limita crescimento do Map usando `maxKeys`: poda entradas expiradas e,

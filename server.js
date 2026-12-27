@@ -14,9 +14,15 @@ import { buildSplitTestSnippet } from './server/splittest.js';
 import {
   createRateLimiter,
   requestContextMiddleware,
+  securityHeadersMiddleware,
 } from './server/middleware.js';
 import { buildOpenApiSpec, renderApiDocsHtml } from './server/openapi.js';
 import { comparePages } from './server/competitive.js';
+import {
+  buildSandboxExperimentResults,
+  fetchGa4ExperimentResults,
+} from './server/ga4Experiments.js';
+import { fetchPageSpeedCwv } from './server/pagespeed.js';
 import { generateCopyVariations } from './server/copyLab.js';
 import { listGa4Properties } from './server/ga4Admin.js';
 import {
@@ -180,14 +186,8 @@ export function createApp() {
   const app = express();
   app.disable('x-powered-by');
 
-  // Cabeçalhos básicos de segurança HTTP.
-  app.use((_req, res, next) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-    next();
-  });
+  // Cabeçalhos de segurança HTTP (CSP, COOP, HSTS condicional e hardening padrão).
+  app.use(securityHeadersMiddleware);
 
   // Correlação (X-Request-Id) e observabilidade estruturada.
   app.use(requestContextMiddleware);
@@ -271,13 +271,40 @@ export function createApp() {
   app.post('/api/compare-urls', crawlerLimiter, optionalAuth, async (req, res) => {
     try {
       const payload = isPlainObject(req.body) ? req.body : {};
-      const result = await comparePages(payload);
+      const psiApiKeyHeader =
+        typeof req.headers['x-psi-api-key'] === 'string'
+          ? req.headers['x-psi-api-key'].trim()
+          : '';
+      const result = await comparePages({
+        ...payload,
+        includeLiveCwv: payload.includeLiveCwv === true,
+        psiApiKey: psiApiKeyHeader || process.env.PSI_API_KEY,
+      });
       return res.json(result);
     } catch (err) {
       return handleApiError(
         res,
         err,
         'Não foi possível comparar as páginas no momento. Verifique as URLs ou cole o HTML diretamente.',
+      );
+    }
+  });
+
+  app.post('/api/pagespeed/cwv', crawlerLimiter, optionalAuth, async (req, res) => {
+    try {
+      const { url, strategy } = isPlainObject(req.body) ? req.body : {};
+      const apiKeyHeader =
+        typeof req.headers['x-psi-api-key'] === 'string'
+          ? req.headers['x-psi-api-key'].trim()
+          : '';
+      const apiKey = apiKeyHeader || process.env.PSI_API_KEY;
+      const result = await fetchPageSpeedCwv({ url, strategy, apiKey });
+      return res.json(result);
+    } catch (err) {
+      return handleApiError(
+        res,
+        err,
+        'Não foi possível medir Core Web Vitals para esta URL.',
       );
     }
   });
@@ -351,6 +378,55 @@ export function createApp() {
         res,
         err,
         'Falha ao listar as propriedades do Google Analytics 4.',
+      );
+    }
+  });
+
+  app.post('/api/ga4/experiments', async (req, res) => {
+    try {
+      const {
+        propertyId,
+        experimentKey,
+        conversionEvent,
+        goal,
+        pagePath,
+        guardrailEvents,
+        useSandbox,
+      } = isPlainObject(req.body) ? req.body : {};
+
+      const headerToken =
+        typeof req.headers['x-ga4-access-token'] === 'string'
+          ? req.headers['x-ga4-access-token'].trim()
+          : '';
+      const accessToken = headerToken || extractBearerHeader(req);
+
+      const shouldUseSandbox =
+        useSandbox === true || !propertyId || !accessToken;
+
+      if (shouldUseSandbox) {
+        const result = buildSandboxExperimentResults({
+          experimentKey,
+          conversionEvent,
+          goal,
+          pagePath,
+        });
+        return res.json(result);
+      }
+
+      const result = await fetchGa4ExperimentResults({
+        propertyId,
+        accessToken,
+        experimentKey,
+        conversionEvent,
+        pagePath,
+        guardrailEvents,
+      });
+      return res.json(result);
+    } catch (err) {
+      return handleApiError(
+        res,
+        err,
+        'Não foi possível consultar resultados do experimento no GA4.',
       );
     }
   });

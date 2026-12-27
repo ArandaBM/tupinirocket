@@ -10,6 +10,8 @@ import type {
   CopyLabResponse,
   Ga4ConfigSession,
   Ga4ExistingEvent,
+  Ga4ExperimentResultsRequest,
+  Ga4ExperimentResultsResponse,
   Ga4PropertiesResponse,
   Ga4ReportResult,
   GtmExportRequest,
@@ -19,6 +21,8 @@ import type {
   MultiVariantRequest,
   MultiVariantResult,
   PageAuditResult,
+  PageSpeedCwvRequest,
+  PageSpeedCwvResult,
   ProjectRecord,
   SequentialTestRequest,
   SequentialTestResult,
@@ -307,6 +311,48 @@ export async function evaluateGuardrailStats(
   signal?: AbortSignal
 ): Promise<GuardrailMatrixResult> {
   return postJson<GuardrailMatrixResult>('/api/stats/guardrails', payload, undefined, signal);
+}
+
+export async function requestGa4ExperimentResults(
+  input: Ga4ExperimentResultsRequest,
+  accessToken?: string,
+  signal?: AbortSignal
+): Promise<Ga4ExperimentResultsResponse> {
+  const trimmedToken = accessToken?.trim() || '';
+  const extraHeaders: Record<string, string> = {};
+  if (trimmedToken) {
+    extraHeaders['x-ga4-access-token'] = trimmedToken;
+  }
+
+  return postJson<Ga4ExperimentResultsResponse>(
+    '/api/ga4/experiments',
+    {
+      propertyId: input.propertyId?.trim() || undefined,
+      experimentKey: input.experimentKey?.trim() || undefined,
+      conversionEvent: input.conversionEvent?.trim() || undefined,
+      pagePath: input.pagePath?.trim() || '/',
+      guardrailEvents: input.guardrailEvents,
+      goal: input.goal,
+      useSandbox: input.useSandbox,
+    },
+    extraHeaders,
+    signal
+  );
+}
+
+export async function requestPageSpeedCwv(
+  input: PageSpeedCwvRequest,
+  signal?: AbortSignal
+): Promise<PageSpeedCwvResult> {
+  return postJson<PageSpeedCwvResult>(
+    '/api/pagespeed/cwv',
+    {
+      url: input.url.trim(),
+      strategy: input.strategy ?? 'mobile',
+    },
+    undefined,
+    signal
+  );
 }
 
 

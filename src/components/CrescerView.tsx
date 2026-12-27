@@ -21,6 +21,7 @@ import {
   IconPrinter,
   IconShare,
 } from './BrandIcons';
+import { ErrorBoundary } from './ErrorBoundary';
 import {
   IntegrationRequiredCard,
   IntegrationSourceBadge,
@@ -123,11 +124,17 @@ export function CrescerView({
     const baseRate = isLive
       ? Math.max(0, ga4.conversionRate || project.baselineConversionRate)
       : Math.max(0, project.baselineConversionRate);
-    const ticket = Math.max(0, project.avgOrderValue);
+    const ticket =
+      project.avgOrderValue > 0
+        ? Math.max(0, project.avgOrderValue)
+        : isLive && (ga4.ecommerce?.avgOrderValue ?? 0) > 0
+          ? ga4.ecommerce!.avgOrderValue
+          : 0;
     return { visitors, baseRate, ticket };
   }, [
     effectiveMode,
     ga4.conversionRate,
+    ga4.ecommerce?.avgOrderValue,
     ga4.sessions,
     ga4.source,
     project.avgOrderValue,
@@ -616,24 +623,26 @@ export function CrescerView({
 
       {/* Evolução Histórica (Antes → Agora) */}
       {snapshots && onCaptureSnapshot ? (
-        <Suspense
-          fallback={
-            <div className="tr-card tr-loading-card" role="status">
-              Carregando linha do tempo de evolução...
-            </div>
-          }
-        >
-          <EvolutionTimelineCard
-            projectName={project.name}
-            snapshots={snapshots}
-            currentAuditScore={audit.auditScore}
-            currentMaturityScore={taxonomyMaturityScore ?? Math.round(audit.auditScore)}
-            currentConversionRate={ga4.conversionRate || project.baselineConversionRate}
-            isSavingSnapshot={isSavingSnapshot}
-            onCaptureSnapshot={onCaptureSnapshot}
-            onDeleteSnapshot={onDeleteSnapshot}
-          />
-        </Suspense>
+        <ErrorBoundary compact sectionName="Evolução Histórica">
+          <Suspense
+            fallback={
+              <div className="tr-card tr-loading-card" role="status">
+                Carregando linha do tempo de evolução...
+              </div>
+            }
+          >
+            <EvolutionTimelineCard
+              projectName={project.name}
+              snapshots={snapshots}
+              currentAuditScore={audit.auditScore}
+              currentMaturityScore={taxonomyMaturityScore ?? Math.round(audit.auditScore)}
+              currentConversionRate={ga4.conversionRate || project.baselineConversionRate}
+              isSavingSnapshot={isSavingSnapshot}
+              onCaptureSnapshot={onCaptureSnapshot}
+              onDeleteSnapshot={onDeleteSnapshot}
+            />
+          </Suspense>
+        </ErrorBoundary>
       ) : null}
 
       {/* Exportações */}

@@ -169,8 +169,17 @@ const HEADER_PARAM_AI_KEY = {
   schema: { type: 'string' },
 };
 
+const HEADER_PARAM_PSI_API_KEY = {
+  name: 'x-psi-api-key',
+  in: 'header',
+  required: false,
+  description:
+    'Chave de API opcional do Google PageSpeed Insights v5 para maior cota de Core Web Vitals (nunca registrada em logs nem persistida no servidor).',
+  schema: { type: 'string' },
+};
+
 /**
- * Gera a especificação OpenAPI 3.1.0 completa com todos os 16 endpoints REST
+ * Gera a especificação OpenAPI 3.1.0 completa com todos os 18 endpoints REST
  * da plataforma TupiniRocket.
  */
 export function buildOpenApiSpec({
@@ -187,7 +196,7 @@ export function buildOpenApiSpec({
       summary:
         'API REST de Growth Analytics, auditoria CRO, governança GA4/GTM/BigQuery, IA e experimentação estatística.',
       description:
-        'Especificação oficial da plataforma TupiniRocket. Reúne 16 endpoints REST para auditoria técnica anti-SSRF, comparação competitiva de landing pages, integração GA4 com modo sandbox determinístico, exportação de contêiner GTM, geração de SQL para BigQuery, snippets de Split-Test, geração de hipóteses e copywriting com IA e motor estatístico frequentista, bayesiano, sequencial (mSPRT), multivariante e guardrails.',
+        'Especificação oficial da plataforma TupiniRocket. Reúne 18 endpoints REST para auditoria técnica anti-SSRF, comparação competitiva de landing pages, medição real de Core Web Vitals via PageSpeed/CrUX, integração GA4 com receita de e-commerce, leitura de experimentos e modo sandbox determinístico, exportação de contêiner GTM, geração de SQL para BigQuery, snippets de Split-Test, geração de hipóteses e copywriting com IA e motor estatístico frequentista, bayesiano, sequencial (mSPRT), multivariante e guardrails.',
     },
     servers: [
       {
@@ -252,6 +261,13 @@ export function buildOpenApiSpec({
           name: 'x-ai-api-key',
           description:
             'Opcional: chave de API do provedor de IA informado em `x-ai-provider` (nunca gravada em log).',
+        },
+        psiApiKey: {
+          type: 'apiKey',
+          in: 'header',
+          name: 'x-psi-api-key',
+          description:
+            'Opcional: chave de API do Google PageSpeed Insights v5 para medição de Core Web Vitals reais (nunca gravada em log).',
         },
       },
       schemas: {
@@ -369,7 +385,7 @@ export function buildOpenApiSpec({
           operationId: 'getOpenApiSpec',
           summary: 'Especificação OpenAPI 3.1.0 em JSON',
           description:
-            'Entrega o documento OpenAPI 3.1.0 atualizado com todos os 16 endpoints REST, esquemas e exemplos.',
+            'Entrega o documento OpenAPI 3.1.0 atualizado com todos os 18 endpoints REST, esquemas e exemplos.',
           parameters: [HEADER_PARAM_REQUEST_ID],
           responses: {
             200: jsonOkResponse(
@@ -455,9 +471,9 @@ export function buildOpenApiSpec({
           operationId: 'compareUrls',
           summary: 'Comparativo competitivo entre duas landing pages',
           description:
-            'Audita e compara a página principal frente a um concorrente real ou benchmark demonstrativo (`useDemoCompetitor: true`), destacando lacunas de proposta de valor, prova social, atrito de formulário e prontidão de mensuração.',
-          security: [{}, { bearerAuth: [] }],
-          parameters: [HEADER_PARAM_REQUEST_ID],
+            'Audita e compara a página principal frente a um concorrente real ou benchmark demonstrativo (`useDemoCompetitor: true`), destacando lacunas de proposta de valor, prova social, atrito de formulário e prontidão de mensuração. Quando `includeLiveCwv: true`, enriquece URLs públicas elegíveis com Core Web Vitals reais via PageSpeed Insights/CrUX.',
+          security: [{}, { bearerAuth: [] }, { psiApiKey: [] }],
+          parameters: [HEADER_PARAM_REQUEST_ID, HEADER_PARAM_PSI_API_KEY],
           requestBody: jsonRequestBody(
             'Envie os dados da página principal e opcionalmente do concorrente (URL ou HTML).',
             {
@@ -481,6 +497,12 @@ export function buildOpenApiSpec({
                   default: 'leads',
                 },
                 useDemoCompetitor: { type: 'boolean', default: false },
+                includeLiveCwv: {
+                  type: 'boolean',
+                  default: false,
+                  description:
+                    'Quando true, consulta Core Web Vitals reais (CrUX/Lighthouse) via PageSpeed Insights para URLs públicas elegíveis.',
+                },
               },
             },
             {
@@ -490,6 +512,7 @@ export function buildOpenApiSpec({
               competitorName: 'Concorrente Benchmark BR',
               goal: 'leads',
               useDemoCompetitor: true,
+              includeLiveCwv: false,
             },
           ),
           responses: {
@@ -514,6 +537,106 @@ export function buildOpenApiSpec({
                 recommendations: [
                   'Adicionar logos de clientes e métricas de resultado acima da dobra.',
                 ],
+              },
+            ),
+            ...standardErrorResponses(),
+          },
+        },
+      },
+      '/api/pagespeed/cwv': {
+        post: {
+          tags: ['Auditoria & CRO'],
+          operationId: 'measurePageSpeedCwv',
+          summary: 'Medição de Core Web Vitals reais (CrUX / Lighthouse)',
+          description:
+            'Consulta Core Web Vitals via Google PageSpeed Insights v5 priorizando dados reais de campo (CrUX) com fallback para Lighthouse lab e estimativa heurística local em indisponibilidade ou HTTP 429. Aplica bloqueio anti-SSRF obrigatório antes de cache ou rede.',
+          security: [{}, { bearerAuth: [] }, { psiApiKey: [] }],
+          parameters: [HEADER_PARAM_REQUEST_ID, HEADER_PARAM_PSI_API_KEY],
+          requestBody: jsonRequestBody(
+            'Informe uma URL pública (http/https) e a estratégia desejada (`mobile` ou `desktop`).',
+            {
+              type: 'object',
+              required: ['url'],
+              properties: {
+                url: { type: 'string', format: 'uri' },
+                strategy: {
+                  type: 'string',
+                  enum: ['mobile', 'desktop'],
+                  default: 'mobile',
+                },
+              },
+            },
+            {
+              url: 'https://exemplo.com.br/landing-b2b',
+              strategy: 'mobile',
+            },
+          ),
+          responses: {
+            200: jsonOkResponse(
+              'Métricas de Core Web Vitals, classificação e oportunidades de melhoria.',
+              {
+                type: 'object',
+                required: [
+                  'url',
+                  'strategy',
+                  'source',
+                  'grade',
+                  'opportunities',
+                  'fetchedAt',
+                  'note',
+                ],
+                properties: {
+                  url: { type: 'string', format: 'uri' },
+                  strategy: { type: 'string', enum: ['mobile', 'desktop'] },
+                  source: {
+                    type: 'string',
+                    enum: ['crux_field', 'lighthouse_lab', 'heuristic_fallback'],
+                  },
+                  performanceScore: { type: ['integer', 'null'], minimum: 0, maximum: 100 },
+                  lcpMs: { type: ['integer', 'null'], minimum: 0 },
+                  inpMs: { type: ['integer', 'null'], minimum: 0 },
+                  cls: { type: ['number', 'null'], minimum: 0 },
+                  fcpMs: { type: ['integer', 'null'], minimum: 0 },
+                  ttfbMs: { type: ['integer', 'null'], minimum: 0 },
+                  grade: {
+                    type: 'string',
+                    enum: ['Bom', 'Precisa melhorar', 'Crítico'],
+                  },
+                  opportunities: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        id: { type: 'string' },
+                        title: { type: 'string' },
+                        savingsMs: { type: 'integer', minimum: 0 },
+                      },
+                    },
+                  },
+                  fetchedAt: { type: 'string', format: 'date-time' },
+                  note: { type: 'string' },
+                },
+              },
+              {
+                url: 'https://exemplo.com.br/landing-b2b',
+                strategy: 'mobile',
+                source: 'crux_field',
+                performanceScore: 86,
+                lcpMs: 2150,
+                inpMs: 148,
+                cls: 0.04,
+                fcpMs: 1320,
+                ttfbMs: 410,
+                grade: 'Bom',
+                opportunities: [
+                  {
+                    id: 'unused-javascript',
+                    title: 'Reduzir JavaScript não utilizado',
+                    savingsMs: 420,
+                  },
+                ],
+                fetchedAt: '2026-12-26T15:00:00.000Z',
+                note: 'Dados reais de usuários (CrUX Field) (mobile): LCP 2.15s, INP 148ms, CLS 0.04, Score 86/100 — classificação "Bom".',
               },
             ),
             ...standardErrorResponses(),
@@ -567,20 +690,58 @@ export function buildOpenApiSpec({
           ),
           responses: {
             200: jsonOkResponse(
-              'Relatório consolidado de sessões, eventos, funil e taxas de conversão.',
-              { type: 'object' },
+              'Relatório consolidado de sessões, eventos, funil, receita de e-commerce e taxas de conversão.',
               {
-                mode: 'sandbox',
+                type: 'object',
+                properties: {
+                  source: { type: 'string', enum: ['sandbox_demo', 'ga4_live'] },
+                  propertyId: { type: 'string' },
+                  pagePath: { type: 'string' },
+                  sessions: { type: 'integer', minimum: 0 },
+                  users: { type: 'integer', minimum: 0 },
+                  conversions: { type: 'integer', minimum: 0 },
+                  conversionRate: { type: 'number', minimum: 0 },
+                  engagementRate: { type: 'number', minimum: 0 },
+                  avgEngagementSeconds: { type: 'integer', minimum: 0 },
+                  bounceRate: { type: 'number', minimum: 0 },
+                  ecommerce: {
+                    type: 'object',
+                    description: 'Métricas de receita e transações de e-commerce (zeros quando a propriedade não registra compras).',
+                    required: [
+                      'currency',
+                      'purchaseRevenue',
+                      'transactions',
+                      'avgOrderValue',
+                    ],
+                    properties: {
+                      currency: { type: 'string', example: 'BRL' },
+                      purchaseRevenue: { type: 'number', minimum: 0 },
+                      transactions: { type: 'integer', minimum: 0 },
+                      avgOrderValue: { type: 'number', minimum: 0 },
+                    },
+                  },
+                },
+              },
+              {
+                source: 'sandbox_demo',
                 propertyId: 'sandbox-demo',
                 pagePath: '/landing-b2b',
-                summary: {
-                  sessions: 45000,
-                  conversions: 1440,
-                  conversionRatePct: 3.2,
+                sessions: 45000,
+                users: 38250,
+                conversions: 1440,
+                conversionRate: 3.2,
+                engagementRate: 56.4,
+                avgEngagementSeconds: 98,
+                bounceRate: 43.6,
+                ecommerce: {
+                  currency: 'BRL',
+                  purchaseRevenue: 189420.5,
+                  transactions: 144,
+                  avgOrderValue: 1315.42,
                 },
-                events: [
-                  { name: 'page_view', count: 54000 },
-                  { name: 'generate_lead', count: 1440 },
+                existingEvents: [
+                  { eventName: 'page_view', count: 65250, users: 38250, isKeyEvent: false },
+                  { eventName: 'generate_lead', count: 1480, users: 1440, isKeyEvent: true },
                 ],
               },
             ),
@@ -624,6 +785,158 @@ export function buildOpenApiSpec({
                     timeZone: 'America/Sao_Paulo',
                   },
                 ],
+              },
+            ),
+            ...standardErrorResponses(),
+          },
+        },
+      },
+      '/api/ga4/experiments': {
+        post: {
+          tags: ['GA4 & Governança'],
+          operationId: 'getGa4ExperimentResults',
+          summary: 'Resultados de experimentos A/B e A/B/C direto do GA4',
+          description:
+            'Consulta exposições (`experiment_impression`), conversões e guardrails agrupados por `customEvent:experiment_id` e `customEvent:variant_id` na GA4 Data API. Em ausência de dimensões personalizadas, degrada sem erro 500 para `source: "ga4_dimensions_missing"` com instruções de cadastro. Suporta modo sandbox determinístico via `useSandbox: true` ou ausência de credencial.',
+          security: [{}, { bearerAuth: [] }, { ga4AccessToken: [] }],
+          parameters: [HEADER_PARAM_REQUEST_ID, HEADER_PARAM_GA4_TOKEN],
+          requestBody: jsonRequestBody(
+            'Identificação da propriedade, experimento, evento de conversão e guardrails opcionais.',
+            {
+              type: 'object',
+              properties: {
+                propertyId: { type: 'string' },
+                experimentKey: { type: 'string', default: 'exp_hero_cta' },
+                conversionEvent: { type: 'string', default: 'generate_lead' },
+                goal: {
+                  type: 'string',
+                  enum: [
+                    'leads',
+                    'saas_trial',
+                    'checkout',
+                    'demo_booking',
+                    'engagement',
+                  ],
+                  default: 'leads',
+                },
+                pagePath: { type: 'string', default: '/' },
+                guardrailEvents: {
+                  type: 'array',
+                  maxItems: 3,
+                  items: { type: 'string' },
+                },
+                useSandbox: { type: 'boolean', default: true },
+              },
+            },
+            {
+              propertyId: 'sandbox-demo',
+              experimentKey: 'exp_hero_cta',
+              conversionEvent: 'generate_lead',
+              goal: 'leads',
+              pagePath: '/',
+              useSandbox: true,
+            },
+          ),
+          responses: {
+            200: jsonOkResponse(
+              'Braços do experimento, resumo controle/variante, guardrails e instruções caso dimensões customizadas estejam ausentes.',
+              {
+                type: 'object',
+                required: [
+                  'source',
+                  'propertyId',
+                  'experimentKey',
+                  'conversionEvent',
+                  'arms',
+                  'control',
+                  'variant',
+                  'guardrails',
+                  'note',
+                ],
+                properties: {
+                  source: {
+                    type: 'string',
+                    enum: ['sandbox_demo', 'ga4_live', 'ga4_dimensions_missing'],
+                  },
+                  propertyId: { type: 'string' },
+                  experimentKey: { type: 'string' },
+                  conversionEvent: { type: 'string' },
+                  dateRangeLabel: { type: 'string' },
+                  arms: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        variantId: { type: 'string' },
+                        label: { type: 'string' },
+                        visitors: { type: 'integer', minimum: 0 },
+                        conversions: { type: 'integer', minimum: 0 },
+                        conversionRatePct: { type: 'number', minimum: 0 },
+                      },
+                    },
+                  },
+                  control: {
+                    type: 'object',
+                    properties: {
+                      visitors: { type: 'integer', minimum: 0 },
+                      conversions: { type: 'integer', minimum: 0 },
+                    },
+                  },
+                  variant: {
+                    type: 'object',
+                    properties: {
+                      visitors: { type: 'integer', minimum: 0 },
+                      conversions: { type: 'integer', minimum: 0 },
+                    },
+                  },
+                  guardrails: {
+                    type: 'array',
+                    items: { type: 'object' },
+                  },
+                  setupInstructions: {
+                    type: 'array',
+                    items: { type: 'string' },
+                  },
+                  note: { type: 'string' },
+                },
+              },
+              {
+                source: 'sandbox_demo',
+                propertyId: 'sandbox-demo',
+                experimentKey: 'exp_hero_cta',
+                conversionEvent: 'generate_lead',
+                dateRangeLabel: 'Últimos 30 dias (Sandbox simulado)',
+                arms: [
+                  {
+                    variantId: 'A',
+                    label: 'Controle (A)',
+                    visitors: 3820,
+                    conversions: 168,
+                    conversionRatePct: 4.4,
+                  },
+                  {
+                    variantId: 'B',
+                    label: 'Variante B',
+                    visitors: 3810,
+                    conversions: 196,
+                    conversionRatePct: 5.14,
+                  },
+                ],
+                control: { visitors: 3820, conversions: 168 },
+                variant: { visitors: 3810, conversions: 196 },
+                guardrails: [
+                  {
+                    id: 'bounce_rate',
+                    name: 'Taxa de Rejeição',
+                    unit: '%',
+                    direction: 'lower_is_better',
+                    controlValue: 43.2,
+                    variantValue: 42.1,
+                    pValue: 0.331,
+                    maxAllowedDegradationPct: 5,
+                  },
+                ],
+                note: 'Resultados simulados para "exp_hero_cta" (generate_lead) no ambiente sandbox.',
               },
             ),
             ...standardErrorResponses(),

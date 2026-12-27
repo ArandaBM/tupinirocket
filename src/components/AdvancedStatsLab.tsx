@@ -7,7 +7,10 @@ import {
   useState,
   type KeyboardEvent,
 } from 'react';
-import type { ExperimentProposal } from '../types/growth';
+import type {
+  ExperimentProposal,
+  Ga4ExperimentResultsResponse,
+} from '../types/growth';
 import type {
   EvaluatedGuardrail,
   GuardrailDecision,
@@ -40,6 +43,7 @@ export interface AdvancedStatsLabProps {
   experiment: ExperimentProposal;
   baselineRatePct: number;
   dataSourceMode?: DataSourceMode;
+  liveExperimentData?: Ga4ExperimentResultsResponse | null;
   onOpenIntegrations?: () => void;
   onEvaluateSequential: (req: SequentialTestRequest) => Promise<SequentialTestResult>;
   onEvaluateMultiVariant: (req: MultiVariantRequest) => Promise<MultiVariantResult>;
@@ -229,6 +233,56 @@ function rebalanceTrafficEqual(arms: MultiVariantArmInput[]): MultiVariantArmInp
   }));
 }
 
+function buildArmsFromLiveData(
+  liveData?: Ga4ExperimentResultsResponse | null
+): MultiVariantArmInput[] | null {
+  if (
+    !liveData ||
+    liveData.source !== 'ga4_live' ||
+    !Array.isArray(liveData.arms) ||
+    liveData.arms.length < 2
+  ) {
+    return null;
+  }
+  const count = liveData.arms.length;
+  const baseShare = Math.floor(10000 / count) / 100;
+  const remainder = roundNum(100 - baseShare * count, 2);
+  return liveData.arms.map((arm, idx) => {
+    const visitors = Math.max(0, Math.round(arm.visitors));
+    const conversions = Math.min(visitors, Math.max(0, Math.round(arm.conversions)));
+    return {
+      id: arm.variantId || `arm-live-${idx}`,
+      name: arm.label || arm.variantId || `Variante ${idx + 1}`,
+      visitors,
+      conversions,
+      expectedTrafficPct: idx === count - 1 ? roundNum(baseShare + remainder, 2) : baseShare,
+    };
+  });
+}
+
+function buildGuardrailsFromLiveData(
+  liveData?: Ga4ExperimentResultsResponse | null
+): GuardrailInput[] | null {
+  if (
+    !liveData ||
+    liveData.source !== 'ga4_live' ||
+    !Array.isArray(liveData.guardrails) ||
+    liveData.guardrails.length === 0
+  ) {
+    return null;
+  }
+  return liveData.guardrails.map((gr, idx) => ({
+    id: gr.id || `gr-live-${idx}`,
+    name: gr.name,
+    unit: gr.unit || '%',
+    controlValue: gr.controlValue,
+    variantValue: gr.variantValue,
+    direction: gr.direction,
+    maxAllowedDegradationPct: gr.maxAllowedDegradationPct || 5,
+    pValue: gr.pValue,
+  }));
+}
+
 function buildSeededGuardrails(experiment: ExperimentProposal): GuardrailInput[] {
   const firstMetricName =
     experiment.guardrailMetric?.trim() || 'Taxa de rejeição / Cancelamento';
@@ -239,8 +293,8 @@ function buildSeededGuardrails(experiment: ExperimentProposal): GuardrailInput[]
       id: 'gr-1',
       name: firstMetricName,
       unit: '%',
-      controlValue: firstDir === 'higher_is_better' ? 145 : 18.4,
-      variantValue: firstDir === 'higher_is_better' ? 143 : 18.7,
+      controlValue: firstDir === 'higher_is_better' ? 45.2 : 18.4,
+      variantValue: firstDir === 'higher_is_better' ? 44.6 : 18.7,
       direction: firstDir,
       maxAllowedDegradationPct: 5,
       pValue: 0.41,
@@ -387,6 +441,7 @@ export function AdvancedStatsLab({
   experiment,
   baselineRatePct,
   dataSourceMode,
+  liveExperimentData = null,
   onOpenIntegrations,
   onEvaluateSequential,
   onEvaluateMultiVariant,
@@ -423,8 +478,10 @@ export function AdvancedStatsLab({
   // =========================================================================
   // Aba 2: Estado Multi-Variantes (A/B/C/n) — braços observados + tráfego esperado/α
   // =========================================================================
-  const [mvArms, setMvArms] = useState<MultiVariantArmInput[]>(() =>
-    buildSeededArms(experiment, baselineRatePct)
+  const [mvArms, setMvArms] = useState<MultiVariantArmInput[]>(
+    () =>
+      buildArmsFromLiveData(liveExperimentData) ??
+      buildSeededArms(experiment, baselineRatePct)
   );
   const [mvAlpha, setMvAlpha] = useState<number>(0.05);
 
@@ -440,8 +497,10 @@ export function AdvancedStatsLab({
   const [grPrimary, setGrPrimary] = useState<GuardrailMatrixRequest['primary']>(() =>
     buildSeededPrimary(experiment, baselineRatePct)
   );
-  const [grGuardrails, setGrGuardrails] = useState<GuardrailInput[]>(() =>
-    buildSeededGuardrails(experiment)
+  const [grGuardrails, setGrGuardrails] = useState<GuardrailInput[]>(
+    () =>
+      buildGuardrailsFromLiveData(liveExperimentData) ??
+      buildSeededGuardrails(experiment)
   );
 
   const [grResult, setGrResult] = useState<GuardrailMatrixResult | null>(null);
@@ -452,19 +511,21 @@ export function AdvancedStatsLab({
 
   const prevExpIdRef = useRef<string>(experiment.id);
 
-  // Sincroniza dados observados quando o experimento ativo ou métricas mudam
+  // Sincroniza dados observados quando o experimento ativo, métricas ou leitura ao vivo mudam
   useEffect(() => {
     const isSameExp = prevExpIdRef.current === experiment.id;
     prevExpIdRef.current = experiment.id;
 
-    const seededArms = buildSeededArms(experiment, baselineRatePct);
+    const nextArms =
+      buildArmsFromLiveData(liveExperimentData) ??
+      buildSeededArms(experiment, baselineRatePct);
     setMvArms((prev) =>
-      isSameExp && prev.length === seededArms.length
-        ? seededArms.map((arm, idx) => ({
+      isSameExp && prev.length === nextArms.length && prev.every((a, i) => a.id === nextArms[i]?.id)
+        ? nextArms.map((arm, idx) => ({
             ...arm,
             expectedTrafficPct: prev[idx]?.expectedTrafficPct ?? arm.expectedTrafficPct,
           }))
-        : seededArms
+        : nextArms
     );
 
     const seededPrimary = buildSeededPrimary(experiment, baselineRatePct);
@@ -474,16 +535,20 @@ export function AdvancedStatsLab({
         : seededPrimary
     );
 
-    const seededGuardrails = buildSeededGuardrails(experiment);
+    const nextGuardrails =
+      buildGuardrailsFromLiveData(liveExperimentData) ??
+      buildSeededGuardrails(experiment);
     setGrGuardrails((prev) =>
-      isSameExp && prev.length === seededGuardrails.length
-        ? seededGuardrails.map((gr, idx) => ({
+      isSameExp &&
+      prev.length === nextGuardrails.length &&
+      prev.every((g, i) => g.id === nextGuardrails[i]?.id)
+        ? nextGuardrails.map((gr, idx) => ({
             ...gr,
             direction: prev[idx]?.direction ?? gr.direction,
             maxAllowedDegradationPct:
               prev[idx]?.maxAllowedDegradationPct ?? gr.maxAllowedDegradationPct,
           }))
-        : seededGuardrails
+        : nextGuardrails
     );
   }, [
     experiment.id,
@@ -495,6 +560,7 @@ export function AdvancedStatsLab({
     experiment.primaryMetric,
     experiment.guardrailMetric,
     baselineRatePct,
+    liveExperimentData,
   ]);
 
   // Chamada debounced (250ms) — Teste Sequencial
