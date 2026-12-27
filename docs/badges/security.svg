@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="220" height="20" role="img" aria-label="Segurança: CSP + HSTS + COOP">
+  <title>Segurança: CSP + HSTS + COOP</title>
+  <g shape-rendering="crispEdges">
+    <rect width="78" height="20" fill="#516273"/>
+    <rect x="78" width="142" height="20" fill="#082137"/>
+  </g>
+  <g text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11" font-weight="500">
+    <text x="39.0" y="14" fill="#FFFFFF">Segurança</text>
+    <text x="149.0" y="14" fill="#FFFFFF">CSP + HSTS + COOP</text>
+  </g>
+</svg>

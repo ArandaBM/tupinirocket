@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="184" height="20" role="img" aria-label="OpenAPI: 3.1.0 (18 rotas)">
+  <title>OpenAPI: 3.1.0 (18 rotas)</title>
+  <g shape-rendering="crispEdges">
+    <rect width="66" height="20" fill="#082137"/>
+    <rect x="66" width="118" height="20" fill="#1565AA"/>
+  </g>
+  <g text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11" font-weight="500">
+    <text x="33.0" y="14" fill="#FFFFFF">OpenAPI</text>
+    <text x="125.0" y="14" fill="#FFFFFF">3.1.0 (18 rotas)</text>
+  </g>
+</svg>

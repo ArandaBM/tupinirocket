@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="216" height="20" role="img" aria-label="Testes: 99/99 (79 API + 20 UI)">
+  <title>Testes: 99/99 (79 API + 20 UI)</title>
+  <g shape-rendering="crispEdges">
+    <rect width="56" height="20" fill="#082137"/>
+    <rect x="56" width="160" height="20" fill="#2D6237"/>
+  </g>
+  <g text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11" font-weight="500">
+    <text x="28.0" y="14" fill="#FFFFFF">Testes</text>
+    <text x="136.0" y="14" fill="#FFFFFF">99/99 (79 API + 20 UI)</text>
+  </g>
+</svg>

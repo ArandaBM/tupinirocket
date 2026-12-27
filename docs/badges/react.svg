@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="168" height="20" role="img" aria-label="React: 19 + TypeScript">
+  <title>React: 19 + TypeScript</title>
+  <g shape-rendering="crispEdges">
+    <rect width="52" height="20" fill="#082137"/>
+    <rect x="52" width="116" height="20" fill="#1565AA"/>
+  </g>
+  <g text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11" font-weight="500">
+    <text x="26.0" y="14" fill="#FFFFFF">React</text>
+    <text x="110.0" y="14" fill="#FFFFFF">19 + TypeScript</text>
+  </g>
+</svg>

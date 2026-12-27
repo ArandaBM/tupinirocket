@@ -1,5 +1,7 @@
 <p align="center">
-  <img src="brand/kit-preview.png" alt="TupiniRocket — From Data to Growth" width="760" />
+  <a href="https://tupinirocket.cloud.run">
+    <img src="brand/kit-preview.png" alt="TupiniRocket — From Data to Growth" width="760" />
+  </a>
 </p>
 
 <h1 align="center">TupiniRocket — From Data to Growth</h1>
@@ -19,15 +21,15 @@
 </p>
 
 <p align="center">
-  <img src="https://github.com/ArandaBM/tupinirocket/actions/workflows/ci.yml/badge.svg" alt="TupiniRocket CI" />
-  <img src="https://img.shields.io/badge/Node.js-22_ESM-2D6237?style=flat-square" alt="Node.js 22 ESM" />
-  <img src="https://img.shields.io/badge/React-19_+_TypeScript-1565AA?style=flat-square" alt="React 19 + TypeScript" />
-  <img src="https://img.shields.io/badge/OpenAPI-3.1.0_(18_rotas)-1565AA?style=flat-square" alt="OpenAPI 3.1.0 (18 rotas)" />
-  <img src="https://img.shields.io/badge/Testes-99%2F99_Aprovados_(79_API_+_20_UI)-2D6237?style=flat-square" alt="Testes 99/99 aprovados" />
-  <img src="https://img.shields.io/badge/Seguran%C3%A7a-CSP_%2B_HSTS_%2B_COOP-082137?style=flat-square" alt="CSP + HSTS + COOP" />
-  <img src="https://img.shields.io/badge/Integra%C3%A7%C3%B5es-GA4_1--Click_OAuth_%2B_PageSpeed_CWV-1565AA?style=flat-square" alt="GA4 1-Click OAuth + PageSpeed CWV" />
-  <img src="https://img.shields.io/badge/Firestore_Rules-Audit_4%2F5-2D6237?style=flat-square" alt="Firestore Rules 4/5" />
-  <img src="https://img.shields.io/badge/UX-Mobile--First_390px-FFB511?style=flat-square&labelColor=082137" alt="Mobile-First 390px" />
+  <a href="https://github.com/ArandaBM/tupinirocket/actions/workflows/ci.yml"><img src="https://github.com/ArandaBM/tupinirocket/actions/workflows/ci.yml/badge.svg" alt="TupiniRocket CI" /></a>
+  <a href="package.json"><img src="docs/badges/node.svg" alt="Node.js 22 ESM" /></a>
+  <a href="tsconfig.json"><img src="docs/badges/react.svg" alt="React 19 + TypeScript" /></a>
+  <a href="https://tupinirocket.cloud.run/api/docs"><img src="docs/badges/openapi.svg" alt="OpenAPI 3.1.0 (18 rotas)" /></a>
+  <a href=".github/workflows/ci.yml"><img src="docs/badges/tests.svg" alt="Testes 99/99 (79 API + 20 UI)" /></a>
+  <a href="server/middleware.js"><img src="docs/badges/security.svg" alt="Segurança: CSP + HSTS + COOP" /></a>
+  <a href="server/ga4Experiments.js"><img src="docs/badges/integrations.svg" alt="Integrações: GA4 1-Click + CWV" /></a>
+  <a href="firestore.rules"><img src="docs/badges/firestore-rules.svg" alt="Firestore Rules Audit 4/5" /></a>
+  <a href="docs/screenshots/mobile-390.png"><img src="docs/badges/mobile-first.svg" alt="UX Mobile-First 390px" /></a>
 </p>
 
 ---
@@ -124,7 +126,7 @@ flowchart LR
 - **Code-Splitting (Vite):** chunk principal enxuto em **152,50 kB** (**44,77 kB** gzip), **0 erros TS, 0 avisos Vite**, com módulos avançados em *lazy chunks* (`AdvancedStatsLab`, `ExecutiveReportModal`, `SplitTestModal`, `BigQuerySqlModal`, `CompetitorComparePanel`, `PageSpeedCwvCard`, `SharedReportView`, `GtmExportModal`, `EvolutionTimelineCard`, `ShareReportModal`, `CopyLabModal`).
 - **CI (GitHub Actions):** workflow [.github/workflows/ci.yml](.github/workflows/ci.yml) executando `npm ci`, `npm run build`, `npm test` (**79 testes backend**), `npm run test:ui` (**20 testes UI com Vitest + Testing Library**) e `npm run lint:rules` em todo push/PR para `main`.
 - **CD (Cloud Run via WIF):** workflow [.github/workflows/cd-cloud-run.yml](.github/workflows/cd-cloud-run.yml) pronto para deploy contínuo em `us-east1` por tags `v*` ou disparo manual usando **Workload Identity Federation** (zero chaves JSON estáticas).
-- **OpenAPI `3.1.0` & SEO Social:** documentação interativa autocontida (zero CDN) em [`/api/docs`](https://tupinirocket.cloud.run/api/docs), spec em `/api/openapi.json`, card social Open Graph / Twitter (`public/og-image.png`, `1200×630`), `robots.txt` e `sitemap.xml`.
+- **OpenAPI `3.1.0` & SEO Social:** documentação interativa autocontida (zero CDN) em [`/api/docs`](https://tupinirocket.cloud.run/api/docs), spec em [`/api/openapi.json`](https://tupinirocket.cloud.run/api/openapi.json), card social Open Graph / Twitter (`public/og-image.png`, `1200×630`), `robots.txt` e `sitemap.xml`.
 - **Mobile-First validado em `390×844` e Desktop em `1280×800`:** header compacto, **Bottom Tab Bar** fixa, tabelas empilhadas em cards, impressão A4 dedicada (`@media print` + `print-color-adjust: exact`) e **zero overflow horizontal** nos 4 pilares e `/api/docs`.
 
 ---
